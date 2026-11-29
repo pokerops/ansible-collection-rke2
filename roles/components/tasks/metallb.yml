@@ -21,7 +21,7 @@
             valuesObject:
               prometheus:
                 serviceMonitor:
-                  enabled: "{{ _rke2_monitoring_deploy | bool }}"
+                  enabled: "{{ _rke2_metrics_deploy | bool }}"
 
 - name: Verify ippool ranges
   ansible.builtin.assert:

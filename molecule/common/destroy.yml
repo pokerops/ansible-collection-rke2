@@ -236,7 +236,7 @@
               section "persistent volume claims"; $K get pvc -A 2>&1
               section "longhorn volumes"; $K get volumes.longhorn.io -n longhorn-system 2>&1
               # Log shipping state: what each agent read, sent, dropped, and what reached the store
-              M="{{ rke2_monitoring_scraper_namespace | default('monitoring') }}"
+              M="{{ rke2_metrics_scraper_namespace | default('monitoring') }}"
               section "local log store events per node, last 30m"
               vl_query='_time%3A30m%20%7C%20stats%20by%20(node)%20count()%20events'
               # Pod proxy: the service proxy timed out where the agents' pod proxy answered

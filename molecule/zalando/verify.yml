@@ -22,12 +22,12 @@
     # costs seconds instead of a cluster build plus two ten minute waits.
     - name: Verify the monitoring collector is enabled
       ansible.builtin.assert:
-        that: rke2_monitoring_endpoint | default('') | length > 0
+        that: rke2_metrics_endpoint | default('') | length > 0
         fail_msg: >-
-          rke2_monitoring_endpoint is unset, so converge skipped the monitoring
+          rke2_metrics_endpoint is unset, so converge skipped the monitoring
           stack and nothing ships to the ingestor. Set it in the scenario
           inventory.
-        success_msg: "Collector ships to {{ rke2_monitoring_endpoint }}"
+        success_msg: "Collector ships to {{ rke2_metrics_endpoint }}"
 
     # Setup rather than backup coverage, so it sits outside the Velero block: a
     # cluster that never starts reports itself instead of surfacing as a backup

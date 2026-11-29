@@ -33,7 +33,7 @@
                 metrics:
                   enabled: true
                   serviceMonitor:
-                    enabled: "{{ _rke2_monitoring_deploy | bool }}"
+                    enabled: "{{ _rke2_metrics_deploy | bool }}"
                 config:
                   annotations-risk-level: "Critical"
                 allowSnippetAnnotations: true
@@ -71,7 +71,7 @@
                 metrics:
                   enabled: true
                   serviceMonitor:
-                    enabled: "{{ _rke2_monitoring_deploy | bool }}"
+                    enabled: "{{ _rke2_metrics_deploy | bool }}"
                 config:
                   annotations-risk-level: "Critical"
                 allowSnippetAnnotations: true

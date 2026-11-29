@@ -53,7 +53,7 @@ spec:
                   protocol: TCP
   destination:
     server: https://kubernetes.default.svc
-    namespace: "{{ rke2_monitoring_scraper_namespace }}"
+    namespace: "{{ rke2_metrics_scraper_namespace }}"
   syncPolicy:
     automated:
       prune: true

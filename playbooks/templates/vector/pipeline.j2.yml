@@ -3,7 +3,7 @@
 apiVersion: observability.kaasops.io/v1alpha1
 # A namespaced VectorPipeline is restricted by the operator to sources in its
 # own namespace (extra_namespace_label_selector, injected automatically) -
-# logs would never leave rke2_monitoring_scraper_namespace. ClusterVectorPipeline
+# logs would never leave rke2_metrics_scraper_namespace. ClusterVectorPipeline
 # carries no such restriction, which is what cluster-wide log shipping needs.
 kind: ClusterVectorPipeline
 metadata:
@@ -390,7 +390,7 @@ spec:
       type: elasticsearch
       inputs: [logs_normalized]
       endpoints:
-        - "http://victoria-logs.{{ rke2_monitoring_scraper_namespace }}.svc:9428/insert/elasticsearch/"
+        - "http://victoria-logs.{{ rke2_metrics_scraper_namespace }}.svc:9428/insert/elasticsearch/"
       api_version: v8
       compression: gzip
       healthcheck:
@@ -426,7 +426,7 @@ spec:
         when_full: {{ rke2_logging_buffer_when_full }}
       acknowledgements:
         enabled: true
-      {% if rke2_monitoring_tls_enabled | bool %}
+      {% if rke2_logging_tls_enabled | bool %}
       tls:
         ca_file: /etc/vector/tls/ca.crt
         crt_file: /etc/vector/tls/tls.crt

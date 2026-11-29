@@ -50,7 +50,7 @@
             valuesObject:
               server:
                 serviceMonitor:
-                  enabled: "{{ _rke2_monitoring_deploy | bool }}"
+                  enabled: "{{ _rke2_metrics_deploy | bool }}"
 
 - name: Deploy vector collector
   kubernetes.core.k8s:

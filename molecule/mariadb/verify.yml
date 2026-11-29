@@ -26,9 +26,9 @@
     # costs seconds instead of a cluster build plus two ten minute waits.
     - name: Verify the monitoring collector is enabled
       ansible.builtin.assert:
-        that: rke2_monitoring_endpoint | default('') | length > 0
-        fail_msg: "rke2_monitoring_endpoint parameter is required"
-        success_msg: "Collector ships to {{ rke2_monitoring_endpoint }}"
+        that: rke2_metrics_endpoint | default('') | length > 0
+        fail_msg: "rke2_metrics_endpoint parameter is required"
+        success_msg: "Collector ships to {{ rke2_metrics_endpoint }}"
 
     # Setup rather than backup coverage, so it sits outside the Velero block: a
     # cluster that never starts reports itself instead of surfacing as a backup

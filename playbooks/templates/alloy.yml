@@ -4,12 +4,12 @@ apiVersion: collectors.grafana.com/v1alpha1
 kind: Alloy
 metadata:
   name: alloy
-  namespace: "{{ rke2_monitoring_scraper_namespace }}"
+  namespace: "{{ rke2_metrics_scraper_namespace }}"
 spec:
   # metallb binds this exact ServiceAccount to a Role at deploy time.
   serviceAccount:
     create: true
-    name: "{{ rke2_monitoring_scraper_name }}"
+    name: "{{ rke2_metrics_scraper_name }}"
   controller:
     type: statefulset
     replicas: 1
@@ -21,7 +21,7 @@ spec:
           accessModes: [ReadWriteOnce]
           resources:
             requests:
-              storage: "{{ rke2_monitoring_metrics_volume_size }}"
+              storage: "{{ rke2_metrics_wal_volume_size }}"
   alloy:
     clustering:
       enabled: false
@@ -86,27 +86,27 @@ spec:
           forward_to = [prometheus.remote_write.ingestor.receiver]
           rule {
             source_labels = ["__name__"]
-            regex         = "{{ rke2_monitoring_drop_metrics_cadvisor | join('|') }}"
+            regex         = "{{ rke2_metrics_drop_cadvisor | join('|') }}"
             action        = "drop"
           }
           // Regexes admit the empty case so series lacking the label survive.
           rule {
             source_labels = ["interface"]
-            regex         = "({{ rke2_monitoring_cadvisor_keep_interfaces | regex_replace('^\\^|\\$$', '') }})?"
+            regex         = "({{ rke2_metrics_cadvisor_keep_interfaces | regex_replace('^\\^|\\$$', '') }})?"
             action        = "keep"
           }
           rule {
             source_labels = ["failure_type"]
-            regex         = "({{ rke2_monitoring_keep_memory_failure_type | regex_replace('^\\^|\\$$', '') }})?"
+            regex         = "({{ rke2_metrics_keep_memory_failure_type | regex_replace('^\\^|\\$$', '') }})?"
             action        = "keep"
           }
           rule {
             source_labels = ["scope"]
-            regex         = "({{ rke2_monitoring_keep_memory_failure_scope | regex_replace('^\\^|\\$$', '') }})?"
+            regex         = "({{ rke2_metrics_keep_memory_failure_scope | regex_replace('^\\^|\\$$', '') }})?"
             action        = "keep"
           }
           rule {
-            regex  = "{{ rke2_monitoring_drop_labels_cadvisor | join('|') }}"
+            regex  = "{{ rke2_metrics_drop_labels_cadvisor | join('|') }}"
             action = "labeldrop"
           }
         }
@@ -115,7 +115,7 @@ spec:
           forward_to = [prometheus.remote_write.ingestor.receiver]
           rule {
             source_labels = ["__name__"]
-            regex         = "{{ rke2_monitoring_drop_metrics_ksm | join('|') }}"
+            regex         = "{{ rke2_metrics_drop_ksm | join('|') }}"
             action        = "drop"
           }
           // The Vector agent exports ~770 series per node, ~80% histogram
@@ -123,7 +123,7 @@ spec:
           // vector_ series (RE2 has no negative lookahead).
           rule {
             source_labels = ["__name__"]
-            regex         = "{{ rke2_monitoring_keep_metrics_vector | join('|') }}"
+            regex         = "{{ rke2_metrics_keep_vector | join('|') }}"
             target_label  = "__tmp_keep"
             replacement   = "1"
           }
@@ -144,20 +144,20 @@ spec:
         // hold back the local store, and vice versa.
         prometheus.remote_write "ingestor" {
           external_labels = {
-            cluster = "{{ rke2_monitoring_cluster_id }}",
+            cluster = "{{ rke2_metrics_cluster_id }}",
           }
 
           // Cluster-local store (templates/victoriametrics.yml).
           endpoint {
             name = "local"
-            url  = "http://victoria-metrics.{{ rke2_monitoring_scraper_namespace }}.svc:8428/api/v1/write"
+            url  = "http://victoria-metrics.{{ rke2_metrics_scraper_namespace }}.svc:8428/api/v1/write"
           }
-          {% if _rke2_monitoring_remote | bool %}
+          {% if _rke2_metrics_remote | bool %}
 
           endpoint {
             name = "remote"
-            url  = "{{ rke2_monitoring_endpoint }}"
-            {% if rke2_monitoring_tls_enabled | bool %}
+            url  = "{{ rke2_metrics_endpoint }}"
+            {% if rke2_metrics_tls_enabled | bool %}
             tls_config {
               ca_file   = "/etc/alloy/tls/ca.crt"
               cert_file = "/etc/alloy/tls/tls.crt"
