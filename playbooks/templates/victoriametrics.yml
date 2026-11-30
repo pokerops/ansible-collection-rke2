@@ -1,6 +1,6 @@
 ---
 # Cluster-local metrics store: every series Alloy collects, after its
-# cardinality drops, kept for rke2_monitoring_store_retention_days and
+# cardinality drops, kept for rke2_metrics_store_retention_days and
 # queryable with PromQL/MetricsQL, for troubleshooting when the remote
 # endpoint is unreachable or not set. Reached only through kubectl
 # port-forward: a headless ClusterIP Service, no Ingress, and a NetworkPolicy
@@ -23,21 +23,21 @@ spec:
           fullnameOverride: victoria-metrics
           # Logs JSON already (extraArgs loggerFormat: json, the chart's
           # default), so its events need no remap (CLAUDE.md).
-          retentionPeriod: "{{ rke2_monitoring_store_retention_days }}d"
+          retentionPeriod: "{{ rke2_metrics_store_retention_days }}d"
           # Unlike VictoriaLogs there is no size-based retention: past
           # -storage.minFreeDiskSpaceBytes (100MB) free, the store turns
           # read-only and Alloy's samples for it are dropped. Size the volume
           # for the retention period.
           persistentVolume:
             enabled: true
-            size: "{{ rke2_monitoring_store_volume_size }}"
-            storageClassName: "{{ rke2_monitoring_store_storage_class }}"
+            size: "{{ rke2_metrics_store_volume_size }}"
+            storageClassName: "{{ rke2_metrics_store_storage_class }}"
           resources:
             requests:
               cpu: 50m
               memory: 128Mi
             limits:
-              memory: "{{ rke2_monitoring_store_memory }}"
+              memory: "{{ rke2_metrics_store_memory }}"
           serviceMonitor:
             enabled: true
         networkPolicy:
@@ -52,7 +52,7 @@ spec:
                   protocol: TCP
   destination:
     server: https://kubernetes.default.svc
-    namespace: "{{ rke2_monitoring_scraper_namespace }}"
+    namespace: "{{ rke2_metrics_scraper_namespace }}"
   syncPolicy:
     automated:
       prune: true

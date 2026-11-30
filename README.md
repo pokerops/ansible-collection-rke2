@@ -47,6 +47,7 @@ Cluster wide parameters
 | rke2_min_memory_gb                        |                                  8 | int    | Minimum memory (GB) per node, 90% of it must be available                                                        | no       |
 | rke2_logging_format                       |                               json | string | Log format of the Kubernetes components and metrics-server; "" for their default                                 | no       |
 | rke2_logging_endpoint                     |                                    | string | Optional remote log destination (host:port); logs always go to the local store too                               | no       |
+| rke2_logging_tls_enabled                  |                              false | bool   | Use mTLS from the log agent to the remote log ingestor                                                           | no       |
 | rke2_logging_memory                       |                              512Mi | string | Memory limit for the cluster-local VictoriaLogs store                                                            | no       |
 | rke2_logging_buffer_size                  |                         1073741824 | int    | Per-node disk buffer (bytes) for unsent remote logs; survives agent restarts                                     | no       |
 | rke2_logging_buffer_when_full             |                        drop_newest | string | When the remote log buffer is full: drop_newest drops remote events; block also stalls the local store           | no       |
@@ -78,15 +79,15 @@ Cluster wide parameters
 | rke2_longhorn_hostname                    | "longhorn.{{ rke2_cluster_name }}" | string | Longhorn UI hostname                                                                                             | no       |
 | rke2_longhorn_replica_count               |                                  3 | int    | Default Longhorn volume replica count; needs at least this many hosts with scheduling allowed                    | no       |
 | rke2_longhorn_allow_scheduling            |                               true | bool   | Per-host: false keeps Longhorn replicas off this host; checked against rke2_longhorn_replica_count               | no       |
-| rke2_monitoring_endpoint                  |                                    | string | Optional remote metrics destination (remote_write URL); metrics always go to the local store too                 | no       |
-| rke2_monitoring_store_retention_days      |                                  3 | int    | Days the local metrics store (VictoriaMetrics) keeps metrics; by age only, a full volume turns it read-only      | no       |
-| rke2_monitoring_store_volume_size         |                                5Gi | string | Local metrics store volume size                                                                                  | no       |
-| rke2_monitoring_store_storage_class       |                                    | string | Local metrics store storage class; empty uses the cluster default                                                | no       |
-| rke2_monitoring_store_memory              |                              512Mi | string | Memory limit for the cluster-local VictoriaMetrics store                                                         | no       |
-| rke2_monitoring_cluster_id                |            {{ rke2_cluster_name }} | string | Cluster label stamped on every metric and log record                                                             | no       |
-| rke2_monitoring_tls_enabled               |                              false | bool   | Use mTLS to reach the remote ingestor                                                                            | no       |
-| rke2_monitoring_vector_memory             |                                1Gi | string | Memory limit for Vector.dev                                                                                      | no       |
-| rke2_monitoring_vector_image              |      timberio/vector:0.61.0-debian | string | Vector agent image; the debian variant carries journalctl for node journal logs. Pinned, bumped by `rke2 update` | no       |
+| rke2_metrics_endpoint                     |                                    | string | Optional remote metrics destination (remote_write URL); metrics always go to the local store too                 | no       |
+| rke2_metrics_store_retention_days         |                                  3 | int    | Days the local metrics store (VictoriaMetrics) keeps metrics; by age only, a full volume turns it read-only      | no       |
+| rke2_metrics_store_volume_size            |                                5Gi | string | Local metrics store volume size                                                                                  | no       |
+| rke2_metrics_store_storage_class          |                                    | string | Local metrics store storage class; empty uses the cluster default                                                | no       |
+| rke2_metrics_store_memory                 |                              512Mi | string | Memory limit for the cluster-local VictoriaMetrics store                                                         | no       |
+| rke2_metrics_cluster_id                   |            {{ rke2_cluster_name }} | string | Cluster label stamped on every metric                                                                            | no       |
+| rke2_metrics_tls_enabled                  |                              false | bool   | Use mTLS from Alloy to the remote metrics ingestor                                                               | no       |
+| rke2_vector_memory                        |                                1Gi | string | Memory limit for Vector.dev                                                                                      | no       |
+| rke2_vector_image                         |      timberio/vector:0.62.0-debian | string | Vector agent image; the debian variant carries journalctl for node journal logs. Pinned, bumped by `rke2 update` | no       |
 | rke2_coredns_cpu_limit                    |                               500m | string | CoreDNS per-pod CPU limit, override for default rke2-coredns chart values                                        | no       |
 | rke2_coredns_memory_limit                 |                              512Mi | string | CoreDNS per-pod memory limit, override for default rke2-coredns chart values                                     | no       |
 | rke2_coredns_autoscaler_cores_per_replica |                                128 | int    | Cluster cores per CoreDNS replica, override for default rke2-coredns autoscaler                                  | no       |
@@ -175,9 +176,9 @@ for speed, not a record of evidence.
 
 Alloy also writes every metric it collects, after its cardinality drops, to a
 cluster-local VictoriaMetrics store in the `monitoring` namespace, kept for
-`rke2_monitoring_store_retention_days`. It runs on every cluster that deploys
+`rke2_metrics_store_retention_days`. It runs on every cluster that deploys
 the argocd apps (`rke2_argocd_apps_deploy`, which bring the Alloy operator and
-the Prometheus CRDs), with or without `rke2_monitoring_endpoint`. Like the log
+the Prometheus CRDs), with or without `rke2_metrics_endpoint`. Like the log
 store it has no Ingress, and its NetworkPolicy admits only Alloy; reach it
 through a port-forward:
 
@@ -198,7 +199,7 @@ curl -s localhost:8428/api/v1/query --data-urlencode 'query=up'
 
 Retention is by age only: unlike VictoriaLogs, the store doesn't drop old data
 when its volume fills, it stops accepting writes, so size
-`rke2_monitoring_store_volume_size` for the retention period. Anyone with
+`rke2_metrics_store_volume_size` for the retention period. Anyone with
 cluster-admin can alter this store; it is for speed, not a record of evidence.
 
 ## FRR test router

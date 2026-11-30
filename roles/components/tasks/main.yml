@@ -1,12 +1,4 @@
 ---
-- name: Verify monitoring prerequisites
-  ansible.builtin.assert:
-    that: _rke2_monitoring_deploy | bool or not (_rke2_monitoring_remote | bool)
-    fail_msg: >-
-      rke2_monitoring_endpoint is set but rke2_argocd_apps_deploy is false;
-      metrics collection needs the Alloy operator and Prometheus CRDs from
-      the argocd apps.
-
 - name: Include rke2 bundled chart tasks
   ansible.builtin.include_tasks: rke2.yml
 
@@ -16,8 +8,6 @@
 - name: Include argocd tasks
   ansible.builtin.include_tasks: argocd.yml
 
-# Charts below render ServiceMonitors when monitoring is enabled, but the CRD
-# arrives via the argocd git sync rather than this role, so wait for it first.
 - name: Wait for servicemonitor crd
   kubernetes.core.k8s_info:
     kubeconfig: "{{ rke2_config_path }}"
@@ -27,7 +17,7 @@
   retries: "{{ _rke2_retry_num }}"
   delay: "{{ _rke2_retry_delay }}"
   until: _servicemonitor_crd.resources | default([]) | length > 0
-  when: _rke2_monitoring_deploy | bool
+  when: _rke2_metrics_deploy | bool
 
 - name: Include metallb tasks
   ansible.builtin.include_tasks: metallb.yml
@@ -47,7 +37,7 @@
 
 - name: Include monitoring tasks
   ansible.builtin.include_tasks: monitoring.yml
-  when: _rke2_monitoring_deploy | bool
+  when: _rke2_metrics_deploy | bool
 
 - name: Include logging tasks
   ansible.builtin.include_tasks: logging.yml

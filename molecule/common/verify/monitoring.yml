@@ -475,7 +475,7 @@
   vars_files:
     - vars/victoriametrics.yml
   vars:
-    _cluster_id: "{{ rke2_monitoring_cluster_id | default(rke2_cluster_name) }}"
+    _cluster_id: "{{ rke2_metrics_cluster_id | default(rke2_cluster_name) }}"
   tasks:
     - name: Wait for VictoriaMetrics to become ready
       kubernetes.core.k8s_info:
@@ -563,7 +563,7 @@
     - name: Verify VictoriaMetrics retention and log format flags
       ansible.builtin.assert:
         that:
-          - "'--retentionPeriod=' ~ (rke2_monitoring_store_retention_days | default(3)) ~ 'd' in _vm_args"
+          - "'--retentionPeriod=' ~ (rke2_metrics_store_retention_days | default(3)) ~ 'd' in _vm_args"
           - "'--loggerFormat=json' in _vm_args"
         fail_msg: "VictoriaMetrics runs with {{ _vm_args }}"
         success_msg: "VictoriaMetrics retention and log format flags are applied"
@@ -695,7 +695,7 @@
       changed_when: true
 
 # Vector's internal metrics, scraped through the operator's PodMonitor and
-# allowlisted in Alloy (rke2_monitoring_keep_metrics_vector): the allowed
+# allowlisted in Alloy (rke2_metrics_keep_vector): the allowed
 # counters must arrive, and nothing else from the agent may.
 - name: Verify the Vector agent's metrics are forwarded
   hosts: localhost
@@ -726,7 +726,7 @@
         fail_msg: >-
           No vector_component_sent_events_total sample reached the ingestor.
           Check the Vector CR's internalMetrics, the vector-agent PodMonitor
-          and rke2_monitoring_keep_metrics_vector in Alloy's relabel rules.
+          and rke2_metrics_keep_vector in Alloy's relabel rules.
         success_msg: >-
           Allowlisted vector metrics are forwarded ({{ _vector_sent_metrics.stdout | trim }}
           recent samples)

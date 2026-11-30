@@ -15,8 +15,8 @@ spec:
     helm:
       valuesObject:
         prometheus:
-          serviceAccount: "{{ rke2_monitoring_scraper_name }}"
-          namespace: "{{ rke2_monitoring_scraper_namespace }}"
+          serviceAccount: "{{ rke2_metrics_scraper_name }}"
+          namespace: "{{ rke2_metrics_scraper_namespace }}"
   destination:
     server: https://kubernetes.default.svc
     namespace: metallb-system

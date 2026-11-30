@@ -1,39 +1,40 @@
 ---
 # Identity the metrics collector runs as.
-rke2_monitoring_scraper_name: alloy
-rke2_monitoring_scraper_namespace: monitoring
+rke2_metrics_scraper_name: alloy
+rke2_metrics_scraper_namespace: monitoring
 
-# Cluster identity carried by every metric and log record leaving this cluster.
-rke2_monitoring_cluster_id: "{{ rke2_cluster_name }}"
+# Cluster identity carried by every metric leaving this cluster.
+rke2_metrics_cluster_id: "{{ rke2_cluster_name }}"
 
-# Transport to the remote ingestor. Vector terminates mTLS natively, no gateway.
-# Off until the ingestor exists. Vector cannot restrict cert subjects or revoke,
-# so the CA is the authorization boundary: dedicate it, keep lifetimes short.
-rke2_monitoring_tls_enabled: false
-rke2_monitoring_tls_secret: ""
-rke2_monitoring_tls_ca_secret: ""
+# Transport from Alloy to the remote ingestor (rke2_logging_tls_* is the log
+# agent's). Vector terminates mTLS natively, no gateway. Off until the
+# ingestor exists. Vector cannot restrict cert subjects or revoke, so the CA
+# is the authorization boundary: dedicate it, keep lifetimes short.
+rke2_metrics_tls_enabled: false
+rke2_metrics_tls_secret: ""
+rke2_metrics_tls_ca_secret: ""
 
 # Remote ingestor to ship metrics to, besides the cluster-local
 # VictoriaMetrics store Alloy always writes to. Optional.
-rke2_monitoring_endpoint: ""
+rke2_metrics_endpoint: ""
 
 # Cluster-local metrics store (VictoriaMetrics,
 # playbooks/templates/victoriametrics.yml). Retention is by age only: a full
 # volume turns the store read-only, so size it for the retention period.
 # An empty storage class uses the cluster default.
-rke2_monitoring_store_retention_days: 3
-rke2_monitoring_store_volume_size: 5Gi
-rke2_monitoring_store_storage_class: ""
-rke2_monitoring_store_memory: 512Mi
+rke2_metrics_store_retention_days: 3
+rke2_metrics_store_volume_size: 5Gi
+rke2_metrics_store_storage_class: ""
+rke2_metrics_store_memory: 512Mi
 
 # Alloy's WAL volume; metrics in it are time-bound by the WAL itself.
-rke2_monitoring_metrics_volume_size: 2Gi
+rke2_metrics_wal_volume_size: 2Gi
 
 # Log agent image. The operator's default is the distroless variant, which
 # has no journalctl for the journald source (rke2 and host-unit logs); the
 # debian variant ships it. Pin only, bumped by rke2 update.
-rke2_monitoring_vector_image: "timberio/vector:0.62.0-debian"
-rke2_monitoring_vector_memory: 1Gi
+rke2_vector_image: "timberio/vector:0.62.0-debian"
+rke2_vector_memory: 1Gi
 
 # Cardinality control, applied by Alloy as metric_relabel_configs. Measured
 # against real scrapes, not inherited: together these cut ~45% of active series.
@@ -41,18 +42,18 @@ rke2_monitoring_vector_memory: 1Gi
 # silently, so confirm nothing reads a metric before adding it here.
 
 # Cilium gives every pod an lxc* veth counting the same traffic as its eth0.
-rke2_monitoring_cadvisor_keep_interfaces: "^eth[0-9]+$"
+rke2_metrics_cadvisor_keep_interfaces: "^eth[0-9]+$"
 
 # Emitted but never populated under cgroup v2, which these nodes run.
-rke2_monitoring_drop_metrics_cadvisor:
+rke2_metrics_drop_cadvisor:
   - container_tasks_state # 570 series/node, all zero
   - container_cpu_load_average_10s # 114 series/node, all zero
   - container_cpu_load_d_average_10s # 114 series/node, all zero
 
 # pgfault is ordinary memory activity; pgmajfault is the thrashing signal.
 # The container and hierarchy scopes duplicate each other on leaf cgroups.
-rke2_monitoring_keep_memory_failure_type: "^pgmajfault$"
-rke2_monitoring_keep_memory_failure_scope: "^container$"
+rke2_metrics_keep_memory_failure_type: "^pgmajfault$"
+rke2_metrics_keep_memory_failure_scope: "^container$"
 
 # The only Vector agent metrics forwarded; every other vector_ series is
 # dropped. Enough to see each component's flow and, above all, lost
@@ -60,7 +61,7 @@ rke2_monitoring_keep_memory_failure_scope: "^container$"
 # and buffer-full drops (a sink buffer's drop_newest), which Vector counts
 # under the buffer, not the component. Several only appear
 # once the first such event happens.
-rke2_monitoring_keep_metrics_vector:
+rke2_metrics_keep_vector:
   - vector_component_received_events_total
   - vector_component_sent_events_total
   - vector_component_discarded_events_total
@@ -68,11 +69,11 @@ rke2_monitoring_keep_metrics_vector:
   - vector_buffer_discarded_events_total
   - vector_buffer_events
 
-rke2_monitoring_drop_metrics_ksm:
+rke2_metrics_drop_ksm:
   - kube_pod_tolerations # 336 series, not queried
 
 # Redundant once kube-state-metrics is scraped, and correlated: all three or none.
-rke2_monitoring_drop_labels_cadvisor:
+rke2_metrics_drop_labels_cadvisor:
   - id # cgroup path
   - name # duplicates the container label
   - image # available from kube_pod_container_info
@@ -81,6 +82,12 @@ rke2_monitoring_drop_labels_cadvisor:
 # http:// is assumed, give https://host:port for TLS). Optional: logging always ships to the
 # cluster-local VictoriaLogs store; this adds the remote destination.
 rke2_logging_endpoint: ""
+
+# Transport from the log agent to rke2_logging_endpoint; same trust model as
+# rke2_metrics_tls_*.
+rke2_logging_tls_enabled: false
+rke2_logging_tls_secret: ""
+rke2_logging_tls_ca_secret: ""
 
 # Cluster-local log store (VictoriaLogs, playbooks/templates/victorialogs.yml).
 # Retention is by age, and by size as a safety net: the oldest days go first

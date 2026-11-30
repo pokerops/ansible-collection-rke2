@@ -35,6 +35,27 @@
     fail_msg: schedulable host count must not be lower than default replica count
     quiet: true
 
+- name: Set longhorn chart facts
+  ansible.builtin.set_fact:
+    _longhorn_chart_manifest: "{{ lookup('ansible.builtin.template', 'templates/longhorn.yml') | from_yaml }}"
+
+- name: Query cluster version
+  kubernetes.core.k8s_cluster_info:
+    kubeconfig: "{{ rke2_config_path }}"
+  register: _longhorn_cluster_info
+
+# Longhorn 1.13.0 requires Kubernetes v1.34 (CSI external-provisioner v6.3.0)
+- name: Verify kubernetes version is supported by the longhorn chart
+  ansible.builtin.assert:
+    that: _longhorn_chart is version('1.13.0', '<') or _kubernetes is version('1.34', '>=')
+    fail_msg: >-
+      longhorn {{ _longhorn_chart }} requires kubernetes v1.34 or later,
+      cluster is running {{ _longhorn_cluster_info.version.server.kubernetes.gitVersion }}
+    quiet: true
+  vars:
+    _longhorn_chart: "{{ _longhorn_chart_manifest.spec.source.targetRevision }}"
+    _kubernetes: "{{ _longhorn_cluster_info.version.server.kubernetes.gitVersion | regex_replace('^v', '') | regex_replace('[+-].*$', '') }}"
+
 - name: Deploy longhorn application
   kubernetes.core.k8s:
     state: present
@@ -43,7 +64,6 @@
     resource_definition: "{{ _longhorn_chart_application }}"
   vars:
     _longhorn_chart_application: "{{ _longhorn_chart_manifest | combine(_longhorn_chart_overrides, recursive=True) }}"
-    _longhorn_chart_manifest: "{{ lookup('ansible.builtin.template', 'templates/longhorn.yml') | from_yaml }}"
     _longhorn_chart_overrides:
       spec:
         source:
