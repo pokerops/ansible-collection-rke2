@@ -289,7 +289,7 @@
         - ServiceMonitor
         - PodMonitor
 
-    - name: Query namespaces present in received metrics
+    - name: Wait for every monitor namespace to reach the ingestor
       ansible.builtin.command:
         cmd: >-
           kubectl --kubeconfig {{ molecule_local_kubeconfig }}
@@ -297,6 +297,16 @@
           -- sh -c "grep -o '\"namespace\":\"[^\"]*\"' {{ monitoring_ingestor_file }} | sort -u"
       register: _received_namespaces
       changed_when: false
+      retries: "{{ monitoring_settle_retries }}"
+      delay: "{{ monitoring_settle_delay }}"
+      until: _declared | difference(_scraped) | length == 0
+      vars:
+        _declared: >-
+          {{ _monitor_query.results | map(attribute='resources') | flatten
+             | map(attribute='metadata.namespace') | unique | sort | list }}
+        _scraped: >-
+          {{ _received_namespaces.stdout_lines | default([])
+             | map('regex_replace', '^.*:"(.*)"$', '\1') | unique | list }}
 
     - name: Verify every monitor namespace is represented in received metrics
       ansible.builtin.assert:

@@ -65,3 +65,78 @@
     apply: true
     kubeconfig: "{{ rke2_config_path }}"
     resource_definition: "{{ lookup('ansible.builtin.template', 'templates/vector/pipeline.j2.yml') | from_yaml }}"
+
+- name: Query vector agent daemonset
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ rke2_config_path }}"
+    kind: DaemonSet
+    name: vector-agent
+    namespace: "{{ rke2_metrics_scraper_namespace }}"
+  register: _vector_agent_daemonset
+  retries: "{{ _rke2_retry_num }}"
+  delay: "{{ _rke2_retry_delay }}"
+  until: _vector_agent_daemonset.resources | default([]) | length > 0
+
+- name: Set vector agent facts
+  ansible.builtin.set_fact:
+    _vector_agent_secret: "{{ _volume.secret.secretName }}"
+    _vector_agent_selector: "{{ _spec.selector.matchLabels }}"
+    _vector_agent_container: "{{ (_template.containers | selectattr('args', 'defined') | selectattr('args', 'contains', '--watch-config') | first).name }}"
+  vars:
+    _spec: "{{ _vector_agent_daemonset.resources[0].spec }}"
+    _template: "{{ _spec.template.spec }}"
+    _volume: "{{ _template.volumes | selectattr('name', 'equalto', 'config') | first }}"
+
+- name: Wait for the logging pipeline in the vector agent config
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ rke2_config_path }}"
+    kind: Secret
+    name: "{{ _vector_agent_secret }}"
+    namespace: "{{ rke2_metrics_scraper_namespace }}"
+  register: _vector_agent_config
+  retries: "{{ _rke2_retry_num }}"
+  delay: "{{ _rke2_retry_delay }}"
+  until: >-
+    _vector_agent_config.resources | default([]) | length > 0
+    and '"logging-k8s_logs"' in (_vector_agent_config.resources[0].data['agent.json'] | default('') | b64decode)
+  no_log: true
+
+- name: Query vector agent pods
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ rke2_config_path }}"
+    kind: Pod
+    namespace: "{{ rke2_metrics_scraper_namespace }}"
+    label_selectors: "{{ _vector_agent_selector.items() | map('join', '=') | list }}"
+  register: _vector_agent_pods
+
+- name: Replace vector agents started before the last config write
+  kubernetes.core.k8s:
+    kubeconfig: "{{ rke2_config_path }}"
+    state: absent
+    kind: Pod
+    name: "{{ item.metadata.name }}"
+    namespace: "{{ rke2_metrics_scraper_namespace }}"
+  loop: "{{ _vector_agent_pods.resources }}"
+  loop_control:
+    label: "{{ item.metadata.name }}"
+  when: _started <= _written
+  vars:
+    _written: "{{ _vector_agent_config.resources[0].metadata.managedFields | map(attribute='time') | max }}"
+    _status: "{{ item.status.containerStatuses | default([]) | selectattr('name', 'equalto', _vector_agent_container) | first | default({}) }}"
+    # A pod not running yet mounted the config when it was created
+    _started: "{{ _status.state.running.startedAt | default(item.metadata.creationTimestamp) }}"
+
+- name: Wait for vector agents
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ rke2_config_path }}"
+    kind: DaemonSet
+    name: vector-agent
+    namespace: "{{ rke2_metrics_scraper_namespace }}"
+  register: _vector_agent_rollout
+  retries: "{{ _rke2_retry_num }}"
+  delay: "{{ _rke2_retry_delay }}"
+  until: >-
+    (_status.desiredNumberScheduled | default(-1)) == (_status.numberReady | default(0))
+    and (_status.desiredNumberScheduled | default(-1)) == (_status.updatedNumberScheduled | default(0))
+  vars:
+    _status: "{{ _vector_agent_rollout.resources[0].status | default({}) }}"
