@@ -8,16 +8,8 @@
 - name: Include argocd tasks
   ansible.builtin.include_tasks: argocd.yml
 
-- name: Wait for servicemonitor crd
-  kubernetes.core.k8s_info:
-    kubeconfig: "{{ rke2_config_path }}"
-    kind: CustomResourceDefinition
-    name: servicemonitors.monitoring.coreos.com
-  register: _servicemonitor_crd
-  retries: "{{ _rke2_retry_num }}"
-  delay: "{{ _rke2_retry_delay }}"
-  until: _servicemonitor_crd.resources | default([]) | length > 0
-  when: _rke2_metrics_deploy | bool
+- name: Include prometheus tasks
+  ansible.builtin.include_tasks: prometheus.yml
 
 - name: Include metallb tasks
   ansible.builtin.include_tasks: metallb.yml
