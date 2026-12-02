@@ -26,6 +26,12 @@ spec:
     clustering:
       enabled: false
     storagePath: /var/lib/alloy
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        memory: "{{ rke2_metrics_scraper_memory }}"
     mounts:
       varlog: false
     configMap:

@@ -86,6 +86,7 @@ Cluster wide parameters
 | rke2_metrics_store_memory                 |                              512Mi | string | Memory limit for the cluster-local VictoriaMetrics store                                                         | no       |
 | rke2_metrics_cluster_id                   |            {{ rke2_cluster_name }} | string | Cluster label stamped on every metric                                                                            | no       |
 | rke2_metrics_tls_enabled                  |                              false | bool   | Use mTLS from Alloy to the remote metrics ingestor                                                               | no       |
+| rke2_metrics_scraper_memory               |                                1Gi | string | Memory limit for the Alloy metrics collector                                                                     | no       |
 | rke2_vector_memory                        |                                1Gi | string | Memory limit for Vector.dev                                                                                      | no       |
 | rke2_vector_image                         |      timberio/vector:0.62.0-debian | string | Vector agent image; the debian variant carries journalctl for node journal logs. Pinned, bumped by `rke2 update` | no       |
 | rke2_coredns_cpu_limit                    |                               500m | string | CoreDNS per-pod CPU limit, override for default rke2-coredns chart values                                        | no       |
