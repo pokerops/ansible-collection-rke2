@@ -81,7 +81,6 @@
   ansible.builtin.set_fact:
     _vector_agent_secret: "{{ _volume.secret.secretName }}"
     _vector_agent_selector: "{{ _spec.selector.matchLabels }}"
-    _vector_agent_container: "{{ (_template.containers | selectattr('args', 'defined') | selectattr('args', 'contains', '--watch-config') | first).name }}"
   vars:
     _spec: "{{ _vector_agent_daemonset.resources[0].spec }}"
     _template: "{{ _spec.template.spec }}"
@@ -109,7 +108,11 @@
     label_selectors: "{{ _vector_agent_selector.items() | map('join', '=') | list }}"
   register: _vector_agent_pods
 
-- name: Replace vector agents started before the last config write
+# Kubelet mounts the config secret when it sets up the pod, before the image
+# pull, so the container's start time says nothing about which config it
+# read: a slow pull let a stale agent start after the write and survive.
+# Creation time bounds the mount; --watch-config can't be relied on instead.
+- name: Replace vector agents created before the last config write
   kubernetes.core.k8s:
     kubeconfig: "{{ rke2_config_path }}"
     state: absent
@@ -119,12 +122,9 @@
   loop: "{{ _vector_agent_pods.resources }}"
   loop_control:
     label: "{{ item.metadata.name }}"
-  when: _started <= _written
+  when: item.metadata.creationTimestamp <= _written
   vars:
     _written: "{{ _vector_agent_config.resources[0].metadata.managedFields | map(attribute='time') | max }}"
-    _status: "{{ item.status.containerStatuses | default([]) | selectattr('name', 'equalto', _vector_agent_container) | first | default({}) }}"
-    # A pod not running yet mounted the config when it was created
-    _started: "{{ _status.state.running.startedAt | default(item.metadata.creationTimestamp) }}"
 
 - name: Wait for vector agents
   kubernetes.core.k8s_info:

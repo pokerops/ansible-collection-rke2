@@ -2,6 +2,7 @@
 # Identity the metrics collector runs as.
 rke2_metrics_scraper_name: alloy
 rke2_metrics_scraper_namespace: monitoring
+rke2_metrics_scraper_memory: 1Gi
 
 # Cluster identity carried by every metric leaving this cluster.
 rke2_metrics_cluster_id: "{{ rke2_cluster_name }}"
