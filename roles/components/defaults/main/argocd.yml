@@ -54,11 +54,12 @@ rke2_argocd_apps_chart:
   namespace: "argocd"
   repo: "https://argoproj.github.io/argo-helm"
   release: "2.0.10"
-rke2_argocd_apps_pokerops_revision: 0.11.2
+rke2_argocd_apps_pokerops_revision: 0.11.3
 rke2_argocd_apps_values_extra: {}
 rke2_argocd_apps_directory_include: "{*.yml,*.yaml}"
 rke2_argocd_apps_directory_exclude: ""
-rke2_argocd_apps_values_base:
+
+_rke2_argocd_apps_values_cluster:
   applications:
     cluster:
       project: default
@@ -92,4 +93,22 @@ rke2_argocd_apps_values_base:
       info:
         - name: url
           value: https://github.com/pokerops/ansible-collection-rke2
-rke2_argocd_apps_values: "{{ rke2_argocd_apps_values_base | combine(rke2_argocd_apps_values_extra, recursive=True) }}"
+
+# The monitoring apps (argocd/monitoring/) are their own app-of-apps, with
+# the cluster app's source, globs and policy, including any overrides to it in
+# rke2_argocd_apps_values_extra; overrides to the monitoring app itself go
+# there too and apply last. It is deployed only when the globs let
+# prometheus-crds.yml through (_rke2_metrics_deploy): alloy and
+# kube-state-metrics can't sync without its CRDs, so they go with it.
+_rke2_argocd_apps_monitoring_override:
+  source:
+    path: "argocd/monitoring/"
+_rke2_argocd_apps_cluster_extra: "{{ rke2_argocd_apps_values_extra.get('applications', {}).get('cluster', {}) }}"
+_rke2_argocd_apps_monitoring:
+  applications:
+    monitoring: >-
+      {{ _rke2_argocd_apps_values_cluster.applications.cluster
+         | combine(_rke2_argocd_apps_cluster_extra, _rke2_argocd_apps_monitoring_override, recursive=True) }}
+_rke2_argocd_apps_values_monitoring: "{{ _rke2_argocd_apps_monitoring if (_rke2_metrics_deploy | bool) else {} }}"
+_rke2_argocd_apps_values_base: "{{ _rke2_argocd_apps_values_cluster | combine(_rke2_argocd_apps_values_monitoring, recursive=True) }}"
+rke2_argocd_apps_values: "{{ _rke2_argocd_apps_values_base | combine(rke2_argocd_apps_values_extra, recursive=True) }}"

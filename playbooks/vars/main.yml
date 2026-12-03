@@ -91,6 +91,13 @@ rke2_agent_options: "{{ _rke2_agent_options }}"
 _rke2_skip_deploy: "{{ rke2_skip_deploy | default(false) }}"
 # Metrics collection (Alloy, the local VictoriaMetrics store, every chart's
 # ServiceMonitors) needs the Alloy operator and the Prometheus CRDs, which
-# the argocd apps bring. The remote endpoint only adds a destination.
-_rke2_metrics_deploy: "{{ rke2_argocd_apps_deploy | bool }}"
+# the argocd apps bring from argocd/monitoring/, filtered by the same
+# include/exclude globs as the rest: a cluster leaves monitoring out by not
+# letting prometheus-crds.yml through. Decided here, before Argo CD runs, the
+# way its repo server matches the globs. The remote endpoint only adds a
+# destination.
+_rke2_metrics_deploy: >-
+  {{ rke2_argocd_apps_deploy | bool
+     and 'prometheus-crds.yml' | pokerops.rke2.argocd_directory_match(
+           rke2_argocd_apps_directory_include, rke2_argocd_apps_directory_exclude) }}
 _rke2_metrics_remote: "{{ rke2_metrics_endpoint | default('') | length > 0 }}"

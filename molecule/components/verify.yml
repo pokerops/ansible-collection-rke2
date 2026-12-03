@@ -1,0 +1,73 @@
+---
+- name: Import cluster verification playbook
+  ansible.builtin.import_playbook: ../common/verify/cluster.yml
+
+- name: Verify monitoring exclusion
+  hosts: localhost
+  gather_facts: false
+  vars:
+    # The monitoring app-of-apps and its children, none of which deploy once
+    # the globs leave prometheus-crds.yml out
+    _excluded: ["monitoring", "prometheus-crds", "alloy-operator", "kube-state-metrics"]
+    # Apps whose monitors can't be created here, which must still deploy
+    _kept: ["sealed-secrets", "velero"]
+  tasks:
+    - name: Query monitoring crds
+      kubernetes.core.k8s_info:
+        kind: CustomResourceDefinition
+        name: "{{ item }}"
+        kubeconfig: "{{ molecule_local_kubeconfig }}"
+      loop:
+        - servicemonitors.monitoring.coreos.com
+        - podmonitors.monitoring.coreos.com
+      register: _monitoring_crd_query
+
+    - name: Verify monitoring crds are absent
+      ansible.builtin.assert:
+        that: _crds | length == 0
+        fail_msg: "Monitoring CRDs deployed despite the exclusion: {{ _crds | join(', ') }}"
+      vars:
+        _crds: "{{ _monitoring_crd_query.results | map(attribute='resources') | flatten | map(attribute='metadata.name') | list }}"
+
+    - name: Query argocd applications
+      kubernetes.core.k8s_info:
+        api_version: argoproj.io/v1alpha1
+        kind: Application
+        namespace: argocd
+        kubeconfig: "{{ molecule_local_kubeconfig }}"
+      register: _argocd_app_query
+
+    - name: Verify excluded applications are absent
+      ansible.builtin.assert:
+        that: _present | length == 0
+        fail_msg: "Excluded applications deployed: {{ _present | join(', ') }}"
+      vars:
+        _app_names: "{{ _argocd_app_query.resources | map(attribute='metadata.name') | list }}"
+        _present: "{{ _excluded | intersect(_app_names) }}"
+
+    - name: Verify cluster app-of-apps keeps its other applications
+      ansible.builtin.assert:
+        that: _kept | difference(_children) | length == 0
+        fail_msg: "Missing cluster applications: {{ _kept | difference(_children) | join(', ') }}"
+      vars:
+        _app_cluster: "{{ _argocd_app_query.resources | selectattr('metadata.name', 'equalto', 'cluster') | first }}"
+        _children: "{{ _app_cluster.status.resources | default([]) | selectattr('kind', 'equalto', 'Application') | map(attribute='name') | list }}"
+
+    # The components this collection deploys (metallb, longhorn, the ingress
+    # controllers, victoria-logs) switch their serviceMonitor on
+    # _rke2_metrics_deploy, and sealed-secrets leaves its own to the
+    # components role; one left on would also fail to sync above, this
+    # names it. velero's stays on: its chart skips it without the CRDs.
+    - name: Verify component monitors are disabled
+      ansible.builtin.assert:
+        that: _enabled | length == 0
+        fail_msg: "Applications deployed with a serviceMonitor enabled: {{ _enabled | join(', ') }}"
+      vars:
+        _helm_apps: "{{ _argocd_app_query.resources | selectattr('spec.source.helm.valuesObject', 'defined') | list }}"
+        _helm_names: "{{ _helm_apps | map(attribute='metadata.name') | list }}"
+        _helm_values: "{{ _helm_apps | map(attribute='spec.source.helm.valuesObject') | map('to_json') | list }}"
+        _enabled: >-
+          {{ dict(_helm_names | zip(_helm_values)) | dict2items
+             | rejectattr('key', 'equalto', 'velero')
+             | selectattr('value', 'search', '"serviceMonitor": \{[^{}]*"enabled": true')
+             | map(attribute='key') | list }}

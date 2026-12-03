@@ -22,7 +22,6 @@ roles/components/tasks/main.yml var-naming[no-role-prefix]
 roles/components/tasks/metallb.yml var-naming[no-role-prefix]
 roles/components/tasks/nginx.yml var-naming[no-role-prefix]
 roles/components/tasks/policies.yml var-naming[no-role-prefix]
-roles/components/tasks/prometheus.yml var-naming[no-role-prefix]
 roles/components/tasks/traefik.yml var-naming[no-role-prefix]
 # The secrets role keeps the collection's rke2_ prefix too
 roles/secrets/defaults/main/main.yml var-naming[no-role-prefix]

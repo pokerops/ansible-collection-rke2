@@ -40,3 +40,10 @@
     apply: true
     kubeconfig: "{{ rke2_config_path }}"
     resource_definition: "{{ lookup('ansible.builtin.template', 'templates/certmanager/monitors.yml') | from_yaml }}"
+
+- name: Deploy sealed-secrets monitor
+  kubernetes.core.k8s:
+    state: present
+    apply: true
+    kubeconfig: "{{ rke2_config_path }}"
+    resource_definition: "{{ lookup('ansible.builtin.template', 'templates/sealedsecrets/monitors.yml') | from_yaml }}"

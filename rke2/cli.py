@@ -17,14 +17,14 @@ from deepmerge import always_merger as merger
 from rich.console import Console
 from ruamel.yaml import YAML, CommentedMap, CommentedSeq
 
-DEFAULT_DIRECTORIES = [Path("argocd/applications"), Path("playbooks/templates")]
+DEFAULT_DIRECTORIES = [Path("argocd/applications"), Path("argocd/monitoring"), Path("playbooks/templates")]
 DEFAULT_GALAXY_PATH = Path("galaxy.yml")
 DEFAULT_ARGOCD_PATH = Path("roles/components/defaults/main/argocd.yml")
 VERSION_REGEX = r"v?[0-9]+\.[0-9]+\.[0-9]+$"
 # Variables named *_image in tracked role defaults and playbook vars
 DEFAULT_IMAGE_VARIABLE_GLOBS = ["roles/*/defaults/**/*.yml", "playbooks/vars/*.yml"]
 # image: keys at any depth in tracked manifests (e.g. Helm values in ArgoCD apps)
-DEFAULT_IMAGE_MANIFEST_GLOBS = ["argocd/applications/*.yml", "playbooks/templates/**/*.yml"]
+DEFAULT_IMAGE_MANIFEST_GLOBS = ["argocd/*/*.yml", "playbooks/templates/**/*.yml"]
 # Tags that are a dotted version, optionally v-prefixed, optionally with a
 # variant suffix (-debian). A candidate must match the pinned tag's suffix
 # exactly, so a plain pin never moves to -rc1/-alpine and a -debian pin stays
