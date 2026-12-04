@@ -13,6 +13,22 @@
     kubeconfig: "{{ rke2_config_path }}"
     resource_definition: "{{ lookup('ansible.builtin.template', 'templates/alloy.yml') | from_yaml }}"
 
+# Argo CD creates the operators' namespaces when the cluster app-of-apps
+# syncs them, which can lag the monitoring one the servicemonitor crd wait
+# is for
+- name: Wait for operator namespaces
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ rke2_config_path }}"
+    kind: Namespace
+    name: "{{ item }}"
+  loop:
+    - "{{ rke2_strimzi_namespace | default('strimzi') }}"
+    - postgres-operator
+  register: _operator_namespace
+  retries: "{{ _rke2_retry_num }}"
+  delay: "{{ _rke2_retry_delay }}"
+  until: _operator_namespace.resources | default([]) | length > 0
+
 - name: Deploy kafka metrics configuration
   kubernetes.core.k8s:
     state: present
@@ -40,3 +56,10 @@
     apply: true
     kubeconfig: "{{ rke2_config_path }}"
     resource_definition: "{{ lookup('ansible.builtin.template', 'templates/certmanager/monitors.yml') | from_yaml }}"
+
+- name: Deploy sealed-secrets monitor
+  kubernetes.core.k8s:
+    state: present
+    apply: true
+    kubeconfig: "{{ rke2_config_path }}"
+    resource_definition: "{{ lookup('ansible.builtin.template', 'templates/sealedsecrets/monitors.yml') | from_yaml }}"

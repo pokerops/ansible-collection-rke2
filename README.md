@@ -76,6 +76,8 @@ Cluster wide parameters
 | rke2_argocd_reposerver_replicas           |                                  2 | int    | ArgoCD repo server replicas, override for default ArgoCD chart values                                            | no       |
 | rke2_argocd_applicationset_replicas       |                                  2 | int    | ArgoCD applicationset replicas, override for default ArgoCD chart values                                         | no       |
 | rke2_argocd_apps_pokerops_revision        |                               HEAD | string | PokerOps ArgoCD revision, used to deploy base cluster assets                                                     | no       |
+| rke2_argocd_apps_directory_include        |                   "{*.yml,*.yaml}" | string | Glob of the `argocd/applications` and `argocd/monitoring` files deployed                                         | no       |
+| rke2_argocd_apps_directory_exclude        |                                 "" | string | Glob of the files skipped from those directories, see [Local metrics](#local-metrics)                            | no       |
 | rke2_longhorn_hostname                    | "longhorn.{{ rke2_cluster_name }}" | string | Longhorn UI hostname                                                                                             | no       |
 | rke2_longhorn_replica_count               |                                  3 | int    | Default Longhorn volume replica count; needs at least this many hosts with scheduling allowed                    | no       |
 | rke2_longhorn_allow_scheduling            |                               true | bool   | Per-host: false keeps Longhorn replicas off this host; checked against rke2_longhorn_replica_count               | no       |
@@ -202,6 +204,23 @@ Retention is by age only: unlike VictoriaLogs, the store doesn't drop old data
 when its volume fills, it stops accepting writes, so size
 `rke2_metrics_store_volume_size` for the retention period. Anyone with
 cluster-admin can alter this store; it is for speed, not a record of evidence.
+
+The monitoring apps (`argocd/monitoring/`: the Prometheus CRDs, the Alloy
+operator and kube-state-metrics) are their own app-of-apps, filtered by the
+same `rke2_argocd_apps_directory_include` and `_exclude` globs as the rest.
+To leave metrics out while keeping the argocd apps, keep
+`prometheus-crds.yml` out of the globs, with either:
+
+```yaml
+rke2_argocd_apps_directory_exclude: "prometheus-crds.yml"
+rke2_argocd_apps_directory_include: "{reflector.yml,sealedsecrets.yml,velero.yml}"
+```
+
+Without the CRDs the other two monitoring apps aren't deployed either, the
+components this collection deploys come up with their ServiceMonitors off,
+and the VictoriaMetrics store and Alloy collector are not deployed. A glob
+the collection can't read the way Argo CD does (an unterminated `{`, `[` or
+escape, or an empty alternative) fails the play rather than guessing.
 
 ## FRR test router
 

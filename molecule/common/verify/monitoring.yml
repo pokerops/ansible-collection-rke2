@@ -2,6 +2,45 @@
 - name: Verify cluster
   ansible.builtin.import_playbook: cluster.yml
 
+- name: Verify monitoring app-of-apps
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    # The monitoring app is the cluster app, overrides included, at its own path
+    _apps_path: argocd/monitoring/
+    _apps_retry_limit: "{{ rke2_argocd_apps_values_extra.applications.cluster.syncPolicy.retry.limit }}"
+  tasks:
+    - name: Query argocd app-of-apps
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ molecule_local_kubeconfig }}"
+        api_version: argoproj.io/v1alpha1
+        kind: Application
+        namespace: argocd
+        name: "{{ item }}"
+      loop: [cluster, monitoring]
+      register: _apps_query
+      retries: 30
+      delay: 10
+      until: _apps_query.resources | length > 0
+
+    - name: Verify monitoring app inherits the cluster app
+      ansible.builtin.assert:
+        that:
+          - _monitoring.source.path == _apps_path
+          - _monitoring.syncPolicy.retry.limit | int == _apps_retry_limit | int
+          - _monitoring | combine(_unpathed, recursive=True) == _cluster | combine(_unpathed, recursive=True)
+        fail_msg: >-
+          The monitoring app doesn't match the cluster app at path {{ _apps_path }}.
+          cluster: {{ _cluster | to_json }} monitoring: {{ _monitoring | to_json }}
+      vars:
+        _specs: "{{ _apps_query.results | map(attribute='resources') | map('first') | map(attribute='spec') | list }}"
+        _cluster: "{{ _specs[0] }}"
+        _monitoring: "{{ _specs[1] }}"
+        _unpathed:
+          source:
+            path: ""
+
 - name: Verify monitoring pipeline
   hosts: localhost
   connection: local

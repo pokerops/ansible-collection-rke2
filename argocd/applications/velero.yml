@@ -16,6 +16,9 @@ spec:
       valuesObject:
         deployNodeAgent: true
         snapshotsEnabled: true
+        # The chart renders these only when the monitoring CRDs exist
+        # (autodetect, on by default), so velero syncs with
+        # prometheus-crds.yml excluded
         metrics:
           serviceMonitor:
             enabled: true
