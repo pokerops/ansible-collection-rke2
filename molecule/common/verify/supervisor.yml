@@ -1,0 +1,126 @@
+---
+# Supervisor registration (server: in config.yaml) on an existing cluster.
+# The servers' server: lines are put back to what earlier releases rendered
+# (the VIP, else the first server) and cluster.yml runs again. The rke2 role
+# must restart every server one at a time, in whatever order it picks, with
+# no agent restarted, and leave every node pointing where cluster.yml says:
+# servers at their predecessor in the sorted server list (never themselves
+# or the VIP), agents at rke2_registration_address, else the VIP, else the
+# first server. A fresh install renders server: the same way, so the checks
+# after the rerun cover it too.
+- name: Revert servers to the pre-peer supervisor address
+  hosts: rke2_server:rke2_agent
+  any_errors_fatal: true
+  vars:
+    _kubevip_address: "{{ rke2_kubevip_address | default('') }}"
+    _first_address: "{{ hostvars[groups['rke2_server'] | first].ansible_facts.default_ipv4.address }}"
+    _legacy_line: "server: https://{{ _kubevip_address if _kubevip_address | length > 0 else _first_address }}:9345"
+  tasks:
+    - name: Restore the legacy server line
+      ansible.builtin.lineinfile:
+        path: /etc/rancher/rke2/config.yaml
+        regexp: "^server:"
+        line: "{{ _legacy_line }}"
+        insertbefore: BOF
+      become: true
+      when: inventory_hostname in groups['rke2_server']
+
+    - name: Record rke2 start times
+      ansible.builtin.shell: >-
+        date -d "$(systemctl show -p ActiveEnterTimestamp --value {{ _service }})" +%s
+      vars:
+        _service: "rke2-{{ 'server' if inventory_hostname in groups['rke2_server'] else 'agent' }}"
+      register: _supervisor_before
+      changed_when: false
+
+- name: Rerun cluster deployment
+  ansible.builtin.import_playbook: pokerops.rke2.cluster
+
+- name: Verify supervisor registration
+  hosts: rke2_server:rke2_agent
+  any_errors_fatal: true
+  vars:
+    _servers: "{{ groups['rke2_server'] | sort }}"
+    _kubevip_address: "{{ rke2_kubevip_address | default('') }}"
+    _registration_address: "{{ rke2_registration_address | default('') }}"
+    _registration_port: "{{ rke2_registration_port | default(9345) }}"
+    # Restart, apiserver and node readiness take far longer than this
+    _min_gap: 10
+  tasks:
+    - name: Query rke2 start times
+      ansible.builtin.shell: >-
+        date -d "$(systemctl show -p ActiveEnterTimestamp --value {{ _service }})" +%s
+      vars:
+        _service: "rke2-{{ 'server' if inventory_hostname in groups['rke2_server'] else 'agent' }}"
+      register: _supervisor_after
+      changed_when: false
+
+    - name: Verify agents were not restarted
+      ansible.builtin.assert:
+        that: _supervisor_after.stdout == _supervisor_before.stdout
+        fail_msg: "rke2-agent on {{ inventory_hostname }} restarted during the server move"
+      when: inventory_hostname not in groups['rke2_server']
+
+    # The role picks the order, so the start times are compared sorted: each
+    # must follow the previous one by at least _min_gap, which a concurrent
+    # restart would not
+    - name: Verify servers restarted one at a time
+      ansible.builtin.assert:
+        that:
+          - _restarted | int == _servers | length
+          - _gap | int >= _min_gap
+        fail_msg: >-
+          Server start times {{ dict(_servers | zip(_starts)) }},
+          before the rerun {{ dict(_servers | zip(_befores)) }}
+        success_msg: "Servers restarted one at a time, at least {{ _gap | trim }}s apart"
+      vars:
+        _starts: "{{ _servers | map('extract', hostvars, ['_supervisor_after', 'stdout']) | map('int') | list }}"
+        _befores: "{{ _servers | map('extract', hostvars, ['_supervisor_before', 'stdout']) | map('int') | list }}"
+        _sorted: "{{ _starts | sort }}"
+        _restarted: >-
+          {% set n = namespace(c=0) %}
+          {% for i in range(_starts | length) %}
+          {% if _starts[i] | int > _befores[i] | int %}{% set n.c = n.c + 1 %}{% endif %}
+          {% endfor %}{{ n.c }}
+        _gap: >-
+          {% set g = namespace(m=86400) %}
+          {% for i in range(1, _sorted | length) %}
+          {% set g.m = [g.m, (_sorted[i] | int) - (_sorted[i - 1] | int)] | min %}
+          {% endfor %}{{ g.m }}
+      run_once: true # noqa: run-once[task]
+
+    - name: Query the server line
+      ansible.builtin.command: grep -m1 '^server:' /etc/rancher/rke2/config.yaml
+      register: _supervisor_line
+      changed_when: false
+      become: true
+
+    - name: Verify servers register through their peer
+      ansible.builtin.assert:
+        that:
+          - _supervisor_line.stdout | trim == _expected
+          - _target not in ansible_facts.all_ipv4_addresses + ansible_facts.all_ipv6_addresses
+          - _target != _kubevip_address
+        fail_msg: "{{ inventory_hostname }}: expected '{{ _expected }}', got '{{ _supervisor_line.stdout }}'"
+        success_msg: "{{ inventory_hostname }} registers through {{ _peer }}"
+      vars:
+        _peer: "{{ _servers[_servers.index(inventory_hostname) - 1] }}"
+        _peer_address: "{{ hostvars[_peer].ansible_facts.default_ipv4.address }}"
+        _expected: "server: https://{{ _peer_address }}:9345"
+        _target: "{{ _supervisor_line.stdout | trim | regex_replace('^server: https://\\[?([^\\]]+?)\\]?:\\d+$', '\\1') }}"
+      when:
+        - inventory_hostname in groups['rke2_server']
+        - _servers | length > 1
+
+    - name: Verify agents register through the shared endpoint
+      ansible.builtin.assert:
+        that: _supervisor_line.stdout | trim == _expected
+        fail_msg: "{{ inventory_hostname }}: expected '{{ _expected }}', got '{{ _supervisor_line.stdout }}'"
+        success_msg: "{{ inventory_hostname }} registers through {{ _expected }}"
+      vars:
+        _first_address: "{{ hostvars[groups['rke2_server'] | first].ansible_facts.default_ipv4.address }}"
+        _expected: >-
+          {{ 'server: https://' ~ _registration_address ~ ':' ~ _registration_port
+             if _registration_address | length > 0
+             else 'server: https://' ~ (_kubevip_address if _kubevip_address | length > 0 else _first_address) ~ ':9345' }}
+      when: inventory_hostname in groups['rke2_agent'] | default([])

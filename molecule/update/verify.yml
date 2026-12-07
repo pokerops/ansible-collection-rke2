@@ -4,3 +4,6 @@
   vars:
     rke2_update_check: true
     rke2_component_check: false
+
+- name: Import supervisor registration verification playbook
+  ansible.builtin.import_playbook: ../common/verify/supervisor.yml

@@ -116,6 +116,32 @@
         - _rke2_kubevip_address | length > 0
         - inventory_hostname in groups[rke2_server_group]
 
+    # A server's server URL must never lead back to itself
+    # A lone server keeps the role's default
+    # Ring topology over members of rke2_server_group otherwise
+    - name: Set RKE2 server supervisor peer
+      ansible.builtin.set_fact:
+        rke2_api_private_ip: "{{ _peer_address }}"
+        rke2_api_private_port: 9345
+      vars:
+        _servers: "{{ groups[rke2_server_group] | sort }}"
+        _peer: "{{ _servers[_servers.index(inventory_hostname) - 1] }}"
+        _peer_facts: "{{ hostvars[_peer].ansible_facts }}"
+        _peer_address: "{{ _peer_facts.default_ipv4.address | default(_peer_facts.default_ipv6.address) }}"
+      when:
+        - inventory_hostname in groups[rke2_server_group]
+        - groups[rke2_server_group] | length > 1
+
+    # Agents never hold the VIP or sit in the supervisor pool
+    # kube-vip or an external load balancer is safe for them
+    - name: Set RKE2 agent registration address
+      ansible.builtin.set_fact:
+        rke2_api_private_ip: "{{ _rke2_registration_address }}"
+        rke2_api_private_port: "{{ _rke2_registration_port }}"
+      when:
+        - inventory_hostname not in groups[rke2_server_group]
+        - _rke2_registration_address | length > 0
+
     - name: Set RKE2 snapshot file default
       ansible.builtin.set_fact:
         rke2_etcd_snapshot_file: ""
