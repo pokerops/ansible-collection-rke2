@@ -70,6 +70,9 @@ _rke2_image_prune_enabled: "{{ rke2_image_prune_enabled | default(True) | bool }
 _rke2_logging_format: "{{ rke2_logging_format | default('json') }}"
 # Floating IP for the control plane (L2/ARP). Setting '' disables kube-vip
 _rke2_kubevip_address: "{{ rke2_kubevip_address | default('') }}"
+# Supervisor address agents register through: an external load balancer or kubevip
+_rke2_registration_address: "{{ rke2_registration_address | default('') }}"
+_rke2_registration_port: "{{ rke2_registration_port | default(9345) }}"
 
 # Hardcoded values
 rke2_uninstall_script: /usr/local/bin/rke2-uninstall.sh

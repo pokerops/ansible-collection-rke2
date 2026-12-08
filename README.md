@@ -55,6 +55,8 @@ Cluster wide parameters
 | rke2_logging_volume_size                  |                               50Gi | string | Local log store volume size                                                                                      | no       |
 | rke2_logging_storage_class                |                                    | string | Local log store storage class; empty uses the cluster default                                                    | no       |
 | rke2_kubevip_address                      |                                 "" | string | Control plane floating IP held by kube-vip (L2/ARP); "" disables kube-vip                                        | no       |
+| rke2_registration_address                 |                                 "" | string | Load balancer agents register through, see [Supervisor addresses](#supervisor-addresses); servers never use it   | no       |
+| rke2_registration_port                    |                               9345 | int    | Supervisor port on rke2_registration_address                                                                     | no       |
 | rke2_evict_timeout                        |                                300 | bool   | Node drain eviction timeout in seconds                                                                           | no       |
 | rke2_image_prune_enabled                  |                               true | bool   | Daily 03:00 cron that removes unused container images on every node; false removes the cron                      | no       |
 | rke2_sysctl_apparmor_restrict_unconfined  |                                  0 | int    | AppArmor unconfined-restriction sysctl on nodes; 0 avoids stacked container labels on Ubuntu 26.04               | no       |
@@ -142,6 +144,38 @@ global:
 - pokerops.rke2.init: Deploy base cluster components
 - pokerops.rke2.update: Update OS for rke2 cluster members
 - pokerops.rke2.frr: Run an FRR BGP router for MetalLB peers on a test host (see below)
+
+## Supervisor addresses
+
+Every node's `server:` (the rke2 supervisor on port 9345 it registers
+through) is set by `pokerops.rke2.cluster`:
+
+- **Servers** use the server before them in the sorted list of
+  `rke2_server` hosts, the first wrapping to the last. A server never points
+  at itself, at the kube-vip VIP or at a load balancer, since any of those
+  can lead back to itself: it then dials its own supervisor, which can leak
+  connections on 9345 or keep it from restarting. A cluster with one server
+  keeps rke2's default.
+- **Agents** use `rke2_registration_address` when set, else the kube-vip VIP,
+  else the first server. Once joined, an agent learns every server and only
+  falls back to this address when it can reach none of them.
+
+On a new cluster the first server bootstraps on its own and the rest join
+through their peer, so servers join one after another. On an existing
+cluster, the rke2 role restarts each node whose `server:` changed one at a
+time, waiting for every node to be ready before the next. That happens on the
+first run after upgrading to 0.12.0 (servers move to their peer) and for agents
+when `rke2_registration_address` is set or changed; pods keep running.
+
+A load balancer in `rke2_registration_address` must:
+
+- forward TCP 9345 to every server as plain L4 passthrough: rke2 pins the
+  server CA and uses client certificates there, so TLS termination or
+  HTTP/websocket profiles break it
+- keep idle connections longer than 60s, the tunnel's keepalive timeout
+  (it pings every 5s)
+- be reached by a name or address in the servers' `tls-san`, such as the
+  `rke2_api_url` host, which the collection already adds
 
 ## Local logs
 

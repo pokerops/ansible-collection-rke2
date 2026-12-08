@@ -5,5 +5,9 @@
     rke2_update_check: false
     rke2_component_check: false
 
+# Before kube-vip's failover check, which takes the VIP holder down
+- name: Import supervisor registration verification playbook
+  ansible.builtin.import_playbook: ../common/verify/supervisor.yml
+
 - name: Import kube-vip verification playbook
   ansible.builtin.import_playbook: ../common/verify/kubevip.yml
