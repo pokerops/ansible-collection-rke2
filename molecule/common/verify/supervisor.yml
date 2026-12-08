@@ -2,8 +2,10 @@
 # Supervisor registration (server: in config.yaml) on an existing cluster.
 # The servers' server: lines are put back to what earlier releases rendered
 # (the VIP, else the first server) and cluster.yml runs again. The rke2 role
-# must restart every server one at a time, in whatever order it picks, with
-# no agent restarted, and leave every node pointing where cluster.yml says:
+# must restart exactly the servers whose line changes, one at a time, in
+# whatever order it picks; without kube-vip the first server's successor
+# already had its peer and is left alone. No agent restarts, and every node
+# ends up pointing where cluster.yml says:
 # servers at their predecessor in the sorted server list (never themselves
 # or the VIP), agents at rke2_registration_address, else the VIP, else the
 # first server. A fresh install renders server: the same way, so the checks
@@ -12,10 +14,19 @@
   hosts: rke2_server:rke2_agent
   any_errors_fatal: true
   vars:
+    _servers: "{{ groups['rke2_server'] | sort }}"
     _kubevip_address: "{{ rke2_kubevip_address | default('') }}"
     _first_address: "{{ hostvars[groups['rke2_server'] | first].ansible_facts.default_ipv4.address }}"
     _legacy_line: "server: https://{{ _kubevip_address if _kubevip_address | length > 0 else _first_address }}:9345"
   tasks:
+    - name: Flag servers whose server line will move to their peer
+      ansible.builtin.set_fact:
+        _supervisor_moved: "{{ _legacy_line != 'server: https://' ~ _peer_address ~ ':9345' }}"
+      vars:
+        _peer: "{{ _servers[_servers.index(inventory_hostname) - 1] }}"
+        _peer_address: "{{ hostvars[_peer].ansible_facts.default_ipv4.address }}"
+      when: inventory_hostname in groups['rke2_server']
+
     - name: Restore the legacy server line
       ansible.builtin.lineinfile:
         path: /etc/rancher/rke2/config.yaml
@@ -61,31 +72,35 @@
         fail_msg: "rke2-agent on {{ inventory_hostname }} restarted during the server move"
       when: inventory_hostname not in groups['rke2_server']
 
-    # The role picks the order, so the start times are compared sorted: each
-    # must follow the previous one by at least _min_gap, which a concurrent
-    # restart would not
+    - name: Flag servers restarted by the rerun
+      ansible.builtin.set_fact:
+        _supervisor_restarted: "{{ _supervisor_after.stdout | int > _supervisor_before.stdout | int }}"
+      when: inventory_hostname in groups['rke2_server']
+
+    # The role picks the order, so the moved servers' start times are compared
+    # sorted: each must follow the previous one by at least _min_gap, which a
+    # concurrent restart would not
     - name: Verify servers restarted one at a time
       ansible.builtin.assert:
         that:
-          - _restarted | int == _servers | length
+          - _restarted == _moved
           - _gap | int >= _min_gap
         fail_msg: >-
-          Server start times {{ dict(_servers | zip(_starts)) }},
-          before the rerun {{ dict(_servers | zip(_befores)) }}
-        success_msg: "Servers restarted one at a time, at least {{ _gap | trim }}s apart"
+          Expected restarts of {{ _moved }}, got {{ _restarted }}.
+          Server start times {{ dict(_servers | zip(_servers | map('extract', hostvars, ['_supervisor_after', 'stdout']))) }},
+          before the rerun {{ dict(_servers | zip(_servers | map('extract', hostvars, ['_supervisor_before', 'stdout']))) }}
+        success_msg: "Restarted {{ _restarted | join(', ') }} one at a time, at least {{ _gap | trim }}s apart"
       vars:
-        _starts: "{{ _servers | map('extract', hostvars, ['_supervisor_after', 'stdout']) | map('int') | list }}"
-        _befores: "{{ _servers | map('extract', hostvars, ['_supervisor_before', 'stdout']) | map('int') | list }}"
-        _sorted: "{{ _starts | sort }}"
-        _restarted: >-
-          {% set n = namespace(c=0) %}
-          {% for i in range(_starts | length) %}
-          {% if _starts[i] | int > _befores[i] | int %}{% set n.c = n.c + 1 %}{% endif %}
-          {% endfor %}{{ n.c }}
+        _server_vars: "{{ _servers | map('extract', hostvars) | list }}"
+        _moved: "{{ _server_vars | selectattr('_supervisor_moved') | map(attribute='inventory_hostname') | list }}"
+        _restarted: "{{ _server_vars | selectattr('_supervisor_restarted') | map(attribute='inventory_hostname') | list }}"
+        _moved_starts: >-
+          {{ _server_vars | selectattr('_supervisor_moved')
+             | map(attribute='_supervisor_after.stdout') | map('int') | sort | list }}
         _gap: >-
           {% set g = namespace(m=86400) %}
-          {% for i in range(1, _sorted | length) %}
-          {% set g.m = [g.m, (_sorted[i] | int) - (_sorted[i - 1] | int)] | min %}
+          {% for i in range(1, _moved_starts | length) %}
+          {% set g.m = [g.m, (_moved_starts[i] | int) - (_moved_starts[i - 1] | int)] | min %}
           {% endfor %}{{ g.m }}
       run_once: true # noqa: run-once[task]
 
