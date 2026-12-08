@@ -58,7 +58,10 @@ spec:
         }
 
         // cAdvisor is served by the kubelet, not by any Service, so it needs
-        // its own discovery and carries its own drop list.
+        // its own discovery and carries its own drop list. Scraped from each
+        // kubelet directly, which needs only the nodes/metrics the chart's
+        // ClusterRole grants; the API server's node proxy needs nodes/proxy,
+        // which also allows exec into any pod through the kubelet API.
         discovery.kubernetes "nodes" {
           role = "node"
         }
@@ -67,14 +70,14 @@ spec:
           targets = discovery.kubernetes.nodes.targets
 
           rule {
-            target_label = "__address__"
-            replacement  = "kubernetes.default.svc:443"
+            source_labels = ["__meta_kubernetes_node_address_InternalIP"]
+            regex         = "(.+)"
+            target_label  = "__address__"
+            replacement   = "${1}:10250"
           }
           rule {
-            source_labels = ["__meta_kubernetes_node_name"]
-            regex         = "(.+)"
-            target_label  = "__metrics_path__"
-            replacement   = "/api/v1/nodes/${1}/proxy/metrics/cadvisor"
+            target_label = "__metrics_path__"
+            replacement  = "/metrics/cadvisor"
           }
         }
 
