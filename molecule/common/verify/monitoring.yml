@@ -525,6 +525,7 @@
     - vars/victoriametrics.yml
   vars:
     _cluster_id: "{{ rke2_metrics_cluster_id | default(rke2_cluster_name) }}"
+    _node_count: "{{ query('ansible.builtin.inventory_hostnames', 'rke2_server:rke2_agent') | length }}"
   tasks:
     - name: Wait for VictoriaMetrics to become ready
       kubernetes.core.k8s_info:
@@ -595,6 +596,59 @@
           Check the chart's ServiceMonitor and that the NetworkPolicy admits
           Alloy's scrape.
         success_msg: "VictoriaMetrics' own metrics are scraped"
+
+    # cAdvisor comes from each kubelet, not from any monitor; a missing
+    # permission shows up only as up=0 in Alloy's target status.
+    - name: Wait for cAdvisor targets on every node to be up
+      ansible.builtin.shell:
+        cmd: >-
+          {{ _vm_query }}
+          'query=up{job="prometheus.scrape.cadvisor",cluster="{{ _cluster_id }}"} == 1'
+      register: _vm_cadvisor_up
+      changed_when: false
+      failed_when: false
+      retries: "{{ _vm_settle_retries }}"
+      delay: "{{ _vm_settle_delay }}"
+      until:
+        - _vm_cadvisor_up.rc == 0
+        - (_vm_cadvisor_up.stdout | from_json).data.result | length == _node_count | int
+
+    - name: Verify cAdvisor is scraped on every node
+      ansible.builtin.assert:
+        that:
+          - _vm_cadvisor_up.rc == 0
+          - (_vm_cadvisor_up.stdout | from_json).data.result | length == _node_count | int
+        fail_msg: >-
+          {{ (_vm_cadvisor_up.stdout | default('{}', true) | from_json).data.result | default([]) | length }}
+          of {{ _node_count }} cAdvisor targets are up (rc={{ _vm_cadvisor_up.rc }}).
+          Check Alloy's target status for prometheus.scrape.cadvisor: a 401/403
+          means the kubelet rejected its ServiceAccount (nodes/metrics).
+        success_msg: "cAdvisor is up on all {{ _node_count }} nodes"
+
+    - name: Query container memory series per node
+      ansible.builtin.shell:
+        cmd: >-
+          {{ _vm_query }}
+          'query=count by (instance) (container_memory_working_set_bytes{cluster="{{ _cluster_id }}",container!=""})'
+      register: _vm_container_memory
+      changed_when: false
+      failed_when: false
+      retries: "{{ _vm_settle_retries }}"
+      delay: "{{ _vm_settle_delay }}"
+      until:
+        - _vm_container_memory.rc == 0
+        - (_vm_container_memory.stdout | from_json).data.result | length == _node_count | int
+
+    - name: Verify container metrics reach the local store from every node
+      ansible.builtin.assert:
+        that:
+          - _vm_container_memory.rc == 0
+          - (_vm_container_memory.stdout | from_json).data.result | length == _node_count | int
+        fail_msg: >-
+          container_memory_working_set_bytes arrived from
+          {{ (_vm_container_memory.stdout | default('{}', true) | from_json).data.result | default([]) | map(attribute='metric.instance') | list }},
+          expected {{ _node_count }} nodes.
+        success_msg: "Container metrics arrive from all {{ _node_count }} nodes"
 
     - name: Query VictoriaMetrics container args
       kubernetes.core.k8s_info:
