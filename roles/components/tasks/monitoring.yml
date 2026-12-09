@@ -63,3 +63,22 @@
     apply: true
     kubeconfig: "{{ rke2_config_path }}"
     resource_definition: "{{ lookup('ansible.builtin.template', 'templates/sealedsecrets/monitors.yml') | from_yaml }}"
+
+- name: Wait for trivy-operator namespace
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ rke2_config_path }}"
+    kind: Namespace
+    name: trivy-system
+  register: _trivy_namespace
+  retries: "{{ _rke2_retry_num }}"
+  delay: "{{ _rke2_retry_delay }}"
+  until: _trivy_namespace.resources | default([]) | length > 0
+  when: _rke2_trivy_deploy | bool
+
+- name: Deploy trivy-operator monitor
+  kubernetes.core.k8s:
+    state: present
+    apply: true
+    kubeconfig: "{{ rke2_config_path }}"
+    resource_definition: "{{ lookup('ansible.builtin.template', 'templates/trivy/monitors.yml') | from_yaml }}"
+  when: _rke2_trivy_deploy | bool

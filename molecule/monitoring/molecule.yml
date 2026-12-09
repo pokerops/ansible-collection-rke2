@@ -83,6 +83,14 @@ provisioner:
         log_format: text
         level: info
         msg: Loading Config object from vtysh show running
+    # trivy's own handler (server and scan jobs): tab-separated, no JSON option
+    - name: trivy
+      lines:
+        - "2026-12-08T03:00:00Z\tWARN\t[vulndb] Trivy DB may be outdated"
+      expect:
+        log_format: text
+        level: warn
+        msg: "[vulndb] Trivy DB may be outdated"
     - name: logfmt-process-prefix
       lines:
         - >-
@@ -195,6 +203,10 @@ provisioner:
       filter: 'kubernetes.pod_namespace:="monitoring" kubernetes.container_name:="vmsingle" log_format:="json"'
     - name: reflector
       filter: 'kubernetes.pod_namespace:="kube-system" kubernetes.container_name:="reflector"'
+    - name: trivy-operator
+      filter: 'kubernetes.pod_namespace:="trivy-system" kubernetes.container_name:="trivy-operator" log_format:="json"'
+    - name: trivy-server
+      filter: 'kubernetes.pod_namespace:="trivy-system" kubernetes.container_name:="trivy-server"'
     # its startup script's image map and "+ exec" trace
     - name: strimzi-cluster-operator
       filter: 'kubernetes.container_name:="strimzi-cluster-operator"'

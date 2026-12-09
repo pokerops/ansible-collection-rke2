@@ -1,0 +1,88 @@
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: trivy-operator
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  project: default
+  source:
+    chart: trivy-operator
+    repoURL: https://aquasecurity.github.io/helm-charts
+    targetRevision: "0.38.1"
+    helm:
+      valuesObject:
+        operator:
+          # The operator (0.36.1) logs JSON through controller-runtime's zap
+          # unless dev mode is on. trivy (0.76.1, the server and scan jobs)
+          # has no JSON log option; its "time LEVEL msg" lines are leveled
+          # text the log pipeline parses.
+          logDevMode: false
+          # 10 concurrent scan jobs (the default) starve small nodes of CPU.
+          # Node collector jobs have their own limit, 1 by default.
+          scanJobsConcurrentLimit: 2
+          # Expired vulnerability reports are deleted and rescanned, so an
+          # unchanged image is checked against new CVEs daily; new images
+          # and revisions are scanned as they appear. Doesn't apply to node
+          # infra assessments: a node is assessed once, then again only when
+          # it is replaced or the checks change.
+          scannerReportTTL: "24h"
+          # Scan jobs ask one in-cluster server instead of each downloading
+          # and unpacking the vulnerability DB; the server also caches
+          # analysed layers, so rescanning an unchanged image is cheap.
+          builtInTrivyServer: true
+          vulnerabilityScannerEnabled: true
+          # Runs in the operator, no jobs. Required by infra assessment:
+          # the operator (0.36.1) only starts the node and infra
+          # controllers when it is on.
+          configAuditScannerEnabled: true
+          infraAssessmentScannerEnabled: true
+          # Runs in the operator, no jobs; compliance reads its reports.
+          rbacAssessmentScannerEnabled: true
+          # Rolls the reports above up per control, no scans of its own.
+          clusterComplianceEnabled: true
+          # Adds a filesystem scan to every image's job, and most hits are
+          # in third-party images.
+          exposedSecretScannerEnabled: false
+          # A full SBOM per image, the largest report objects in etcd.
+          sbomGenerationEnabled: false
+        trivyOperator:
+          # A scan job's output is its (compressed) report, which the
+          # operator reads back from the pod's log; keep it out of the log
+          # stores. The operator logs failed scans itself.
+          scanJobPodTemplateLabels: "vector.dev/exclude=true"
+        compliance:
+          # rke2's own CIS profile, not the generic k8s-cis-1.23; it targets
+          # an older benchmark than current rke2, so it is indicative.
+          specs:
+            - rke2-cis-1.24
+            - k8s-pss-baseline-0.1
+          reportType: summary
+          cron: "0 3 * * 0"
+        # The chart (0.38.1) renders its ServiceMonitor on this flag alone,
+        # without checking for the CRD, so it fails to sync on a cluster that
+        # excludes prometheus-crds.yml. The chart still creates the metrics
+        # Service; the components role applies the ServiceMonitor
+        # (templates/trivy/monitors.yml) when monitoring is deployed.
+        serviceMonitor:
+          enabled: false
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: trivy-system
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    # Argo's built-in retry for automated syncs (5 attempts, about 2.5m)
+    # gives up on a repo-server restart, and an automated sync never
+    # retries a failed revision.
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
+    syncOptions:
+      - CreateNamespace=true

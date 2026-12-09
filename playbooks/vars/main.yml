@@ -104,3 +104,9 @@ _rke2_metrics_deploy: >-
      and 'prometheus-crds.yml' | pokerops.rke2.argocd_directory_match(
            rke2_argocd_apps_directory_include, rke2_argocd_apps_directory_exclude) }}
 _rke2_metrics_remote: "{{ rke2_metrics_endpoint | default('') | length > 0 }}"
+# trivy-operator is optional the same way; its ServiceMonitor needs the
+# namespace Argo CD creates for it.
+_rke2_trivy_deploy: >-
+  {{ rke2_argocd_apps_deploy | bool
+     and 'trivy-operator.yml' | pokerops.rke2.argocd_directory_match(
+           rke2_argocd_apps_directory_include, rke2_argocd_apps_directory_exclude) }}
