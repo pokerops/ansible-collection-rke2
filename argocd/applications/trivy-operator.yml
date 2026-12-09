@@ -51,7 +51,9 @@ spec:
         trivyOperator:
           # A scan job's output is its (compressed) report, which the
           # operator reads back from the pod's log; keep it out of the log
-          # stores. The operator logs failed scans itself.
+          # stores. The operator logs failed scans itself. Node collector
+          # pods don't get these labels (operator 0.36.1), so each node
+          # assessment still ships one ~2.5KB NodeInfo line.
           scanJobPodTemplateLabels: "vector.dev/exclude=true"
         nodeCollector:
           # Dedicated servers carry this taint (playbooks/configure.yml);
