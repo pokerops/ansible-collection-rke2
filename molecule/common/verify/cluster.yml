@@ -316,6 +316,42 @@
         - name: Fail cluster status check
           ansible.builtin.fail:
 
+    # The embedded registry only shares images from registries listed in
+    # registries.yaml (rke2_defaults_registry_mirrors); a component pulling
+    # from a new registry still works, but each node pulls it upstream.
+    - name: Verify every pod's registry is shared by the embedded registry
+      run_once: true
+      when: rke2_registry_enable | default(true) | bool
+      block:
+        - name: Slurp registries file
+          ansible.builtin.slurp:
+            src: /etc/rancher/rke2/registries.yaml
+          register: _registries_file
+          become: true
+
+        - name: Verify pod image registries are mirrored
+          ansible.builtin.assert:
+            that: "'*' in _mirrored or _unmirrored | length == 0"
+            fail_msg: >-
+              Pods pull from registries missing from registries.yaml:
+              {{ _unmirrored | join(', ') }}. Add them to
+              rke2_defaults_registry_mirrors (playbooks/vars/main.yml).
+            success_msg: "All pod images come from mirrored registries: {{ _registries | join(', ') }}"
+          vars:
+            _mirrored: "{{ (_registries_file.content | b64decode | from_yaml).mirrors | default({}) | list }}"
+            _containers: >-
+              {{ (_kubectl_pod_data | map(attribute='spec.containers') | flatten)
+              + (_kubectl_pod_data | map(attribute='spec.initContainers', default=[]) | flatten) }}
+            # Docker's reference rules: the first path component is the
+            # registry only if it has a dot or a port, or is localhost;
+            # otherwise the image is on Docker Hub.
+            _registries: >-
+              {{ _containers | map(attribute='image')
+              | map('regex_replace', '^(?:([^/]*[.:][^/]*|localhost)/.*|.*)$', '\1')
+              | map('regex_replace', '^$', 'docker.io')
+              | unique | sort }}
+            _unmirrored: "{{ _registries | reject('in', _mirrored) | list }}"
+
     - name: Validate cluster components
       when: rke2_component_check | default(True) | bool
       run_once: true
