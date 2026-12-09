@@ -23,6 +23,7 @@ Default installation uses [ArgoCD Applications](https://argo-cd.readthedocs.io/e
 - [SeaweedFS Operator](https://github.com/seaweedfs/seaweedfs-operator)
 - [Sealed Secrets](https://github.com/bitnami-labs/sealed-secrets)
 - [Strimzi Operator](https://strimzi.io/)
+- [Trivy Operator](https://github.com/aquasecurity/trivy-operator)
 - [Velero](https://velero.io/)
 - [Zalando Postgres Operator](https://github.com/zalando/postgres-operator)
 - [Kube State Metrics](https://github.com/kubernetes/kube-state-metrics)
@@ -59,6 +60,7 @@ Cluster wide parameters
 | rke2_registration_port                    |                               9345 | int    | Supervisor port on rke2_registration_address                                                                     | no       |
 | rke2_evict_timeout                        |                                300 | bool   | Node drain eviction timeout in seconds                                                                           | no       |
 | rke2_image_prune_enabled                  |                               true | bool   | Daily 03:00 cron that removes unused container images on every node; false removes the cron                      | no       |
+| rke2_registry_enable                      |                               true | bool   | Embedded registry mirror (Spegel) sharing images between nodes; false pulls each image per node                  | no       |
 | rke2_sysctl_apparmor_restrict_unconfined  |                                  0 | int    | AppArmor unconfined-restriction sysctl on nodes; 0 avoids stacked container labels on Ubuntu 26.04               | no       |
 | rke2_ippool_private                       |                                n/a | string | Private IP pool CIDR                                                                                             | yes      |
 | rke2_ippool_public                        |                                n/a | string | Public IP pool CIDR                                                                                              | no       |
