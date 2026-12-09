@@ -53,6 +53,14 @@ spec:
           # operator reads back from the pod's log; keep it out of the log
           # stores. The operator logs failed scans itself.
           scanJobPodTemplateLabels: "vector.dev/exclude=true"
+        nodeCollector:
+          # Dedicated servers carry this taint (playbooks/configure.yml);
+          # without it their collector job stays Pending, holding the only
+          # node collector slot, and the control plane is never assessed.
+          tolerations:
+            - key: node-role.kubernetes.io/control-plane
+              operator: Exists
+              effect: NoSchedule
         compliance:
           # rke2's own CIS profile, not the generic k8s-cis-1.23; it targets
           # an older benchmark than current rke2, so it is indicative.
