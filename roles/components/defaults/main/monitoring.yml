@@ -105,3 +105,10 @@ rke2_logging_memory: 512Mi
 # busy node.
 rke2_logging_buffer_size: 1073741824
 rke2_logging_buffer_when_full: drop_newest
+
+rke2_logging_ignore_older_secs: "{{ (rke2_logging_retention_days | int) * 86400 }}"
+rke2_logging_read_from: beginning
+# Opt-in cap on a single container's log flood: at most threshold events
+# per window_secs per container log file. 0 doesn't throttle.
+rke2_logging_throttle_threshold: 0
+rke2_logging_throttle_window_secs: 1

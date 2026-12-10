@@ -12,8 +12,13 @@ metadata:
     pokerops.net/vector-pipeline: "true"
 spec:
   sources:
+    # Backlog limits (rke2_logging_ignore_older_secs, rke2_logging_read_from).
     k8s_logs:
       type: kubernetes_logs
+      read_from: {{ rke2_logging_read_from }}
+      {% if (rke2_logging_ignore_older_secs | int) > 0 %}
+      ignore_older_secs: {{ rke2_logging_ignore_older_secs | int }}
+      {% endif %}
     # Node logs that never pass through a pod (mounted in agent.j2.yml).
     # rke2 runs the kubelet and containerd as children of its own unit and
     # points their output at files under its data dir instead of the
@@ -35,6 +40,19 @@ spec:
         - rke2-server
         - rke2-agent
   transforms:
+    {% if (rke2_logging_ignore_older_secs | int) > 0 %}
+    # Old lines in files still being written, which ignore_older_secs
+    # doesn't skip: a backlog replayed after a crash. .timestamp is the
+    # container runtime's write time; an event without one is kept.
+    k8s_logs_recent:
+      type: filter
+      inputs: [k8s_logs]
+      condition:
+        type: vrl
+        source: >-
+          to_unix_timestamp(timestamp(.timestamp) ?? now()) >
+          to_unix_timestamp(now()) - {{ rke2_logging_ignore_older_secs | int }}
+    {% endif %}
     # Known noise dropped before any sink. longhorn-manager logs the API
     # server's "v1 Endpoints is deprecated" warning every few minutes from
     # its own code - nothing configurable stops it until upstream switches
@@ -43,12 +61,22 @@ spec:
     # from anything else still surfaces.
     k8s_logs_filtered:
       type: filter
-      inputs: [k8s_logs]
+      inputs: [{{ 'k8s_logs_recent' if (rke2_logging_ignore_older_secs | int) > 0 else 'k8s_logs' }}]
       condition:
         type: vrl
         source: >-
           !(.kubernetes.pod_namespace == "longhorn-system" &&
           contains(string(.message) ?? "", "v1 Endpoints is deprecated"))
+    {% if (rke2_logging_throttle_threshold | int) > 0 %}
+    # rke2_logging_throttle_threshold: one container's flood is capped
+    # before the reduce step and the sinks buffer it.
+    k8s_logs_throttled:
+      type: throttle
+      inputs: [k8s_logs_filtered]
+      key_field: "{% raw %}{{ file }}{% endraw %}"
+      threshold: {{ rke2_logging_throttle_threshold | int }}
+      window_secs: {{ rke2_logging_throttle_window_secs | int }}
+    {% endif %}
     # A pod's multi-line events (Java, .NET and Python stack traces, Caused
     # by: chains) arrive one line per event; kubernetes_logs has no multiline
     # option, so lines are merged here, per container log file. A blank
@@ -62,7 +90,7 @@ spec:
     # which a lower cap split into an unparsed tail).
     k8s_logs_merged:
       type: reduce
-      inputs: [k8s_logs_filtered]
+      inputs: [{{ 'k8s_logs_throttled' if (rke2_logging_throttle_threshold | int) > 0 else 'k8s_logs_filtered' }}]
       group_by: [file]
       starts_when:
         type: vrl
