@@ -6,6 +6,13 @@
   vars:
     _modes: ["drop_newest", "block"]
 
+- name: Verify logging read position
+  ansible.builtin.assert:
+    that: rke2_logging_read_from in _positions
+    fail_msg: "rke2_logging_read_from must be one of {{ _positions }}"
+  vars:
+    _positions: ["beginning", "end"]
+
 - name: Deploy vector operator application
   kubernetes.core.k8s:
     state: present
