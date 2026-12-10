@@ -660,6 +660,28 @@
           vars:
             _argocd_env_exec_value: "{{ _argocd_env_exec_item[0].value }}"
 
+        - name: Query argocd cmd params
+          kubernetes.core.k8s_info:
+            kind: ConfigMap
+            name: argocd-cmd-params-cm
+            namespace: argocd
+            kubeconfig: "{{ _config_path }}"
+          register: _cmd_params_query
+          retries: "{{ _retries }}"
+          delay: "{{ _delay }}"
+          until: _cmd_params_query.resources | length > 0
+          delegate_to: localhost
+
+        - name: Check argocd repo server timeout value
+          ansible.builtin.assert:
+            that: _argocd_reposerver_timeout == "360"
+            fail_msg: >-
+              controller.repo.server.timeout.seconds is not set correctly
+              ({{ _argocd_reposerver_timeout }})
+          vars:
+            _argocd_reposerver_timeout: >-
+              {{ _cmd_params_query.resources[0].data['controller.repo.server.timeout.seconds'] | default('unset') }}
+
         - name: Verify argocd application status
           block:
             - name: Verify argocd application status
