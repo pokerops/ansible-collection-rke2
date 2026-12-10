@@ -28,6 +28,9 @@ spec:
           # -storage.minFreeDiskSpaceBytes (100MB) free, the store turns
           # read-only and Alloy's samples for it are dropped. Size the volume
           # for the retention period.
+          # roles/components/tasks/store.yml sets
+          # the size it deploys with and the Velero exclusion
+          # (podAnnotations, extraLabels).
           persistentVolume:
             enabled: true
             size: "{{ rke2_metrics_store_volume_size }}"

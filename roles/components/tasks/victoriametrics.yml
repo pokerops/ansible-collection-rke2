@@ -1,0 +1,12 @@
+---
+# Cluster-local metrics store; store.yml resizes its volume and keeps it out
+# of Velero backups.
+- name: Deploy VictoriaMetrics store
+  ansible.builtin.include_tasks: store.yml
+  vars:
+    _store_name: victoria-metrics
+    _store_template: templates/victoriametrics.yml
+    _store_volume_wanted: "{{ rke2_metrics_store_volume_size }}"
+    _store_volume_var: rke2_metrics_store_volume_size
+    _store_velero_exclude: "{{ rke2_metrics_store_velero_exclude }}"
+    _store_values: {}

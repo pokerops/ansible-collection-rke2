@@ -27,6 +27,9 @@ rke2_metrics_store_retention_days: 3
 rke2_metrics_store_volume_size: 5Gi
 rke2_metrics_store_storage_class: ""
 rke2_metrics_store_memory: 512Mi
+# Keep the store's volume out of Velero backups (rke2_logging_velero_exclude
+# explains why); false backs it up again.
+rke2_metrics_store_velero_exclude: true
 
 # Alloy's WAL volume; metrics in it are time-bound by the WAL itself.
 rke2_metrics_wal_volume_size: 2Gi
@@ -98,6 +101,11 @@ rke2_logging_volume_size: 5Gi
 rke2_logging_storage_class: ""
 # Raise on busy clusters: ingest bursts and stats queries OOM at 512Mi.
 rke2_logging_memory: 512Mi
+# Keep the store's volume out of Velero backups: its data is short-lived and
+# the remote endpoint holds the record, and its part files are merged and
+# deleted constantly, which fails file-system backups that list a directory
+# and then open its files. false backs it up again.
+rke2_logging_velero_exclude: true
 
 # Disk buffer for logs bound for rke2_logging_endpoint, per node, in bytes
 # (Vector's minimum is 256 MiB). Unsent events wait here across agent

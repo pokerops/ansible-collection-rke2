@@ -1,0 +1,275 @@
+---
+# Deploys one of the cluster-local stores (VictoriaLogs, VictoriaMetrics):
+# an Argo CD Application for a *-single chart, one StatefulSet replica whose
+# data volume comes from volumeClaimTemplates. Included from victorialogs.yml
+# and victoriametrics.yml with:
+#   _store_name          StatefulSet and Application name (the fullnameOverride)
+#   _store_template      the Application template under templates/
+#   _store_values        chart values merged over the template's
+#   _store_volume_wanted the volume size asked for
+#   _store_volume_var    the variable that asks for it, for messages
+#   _store_velero_exclude whether Velero skips the data volume
+#
+# Velero: the pod annotation keeps file-system backups (opt-out mode) off the
+# volume; the claim label keeps the claim and its data out of every backup,
+# snapshots included, and restores leave it to the StatefulSet to recreate.
+#
+# The API server won't update volumeClaimTemplates in place (up to
+# Kubernetes 1.33), so Argo CD can't sync a new size or label into the
+# StatefulSet. When the template differs from the wanted one, the claim is
+# changed here and the StatefulSet deleted with its pod orphaned (still
+# serving) for Argo CD to recreate from the new values. A claim can't shrink,
+# so a smaller size keeps the claim's. Templates only stamp new claims, so the
+# existing claim's label is reconciled here too.
+- name: Set volume facts - {{ _store_name }}
+  ansible.builtin.set_fact:
+    _store_volume_size: "{{ _store_volume_wanted }}"
+    _store_recreate: false
+    _store_claim_name: ""
+    _store_labels_wanted: "{{ _store_velero_exclude | bool | ternary(_store_velero_label, {}) }}"
+  vars:
+    _store_velero_label:
+      velero.io/exclude-from-backup: "true"
+
+- name: Query statefulset - {{ _store_name }}
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ rke2_config_path }}"
+    api_version: apps/v1
+    kind: StatefulSet
+    name: "{{ _store_name }}"
+    namespace: "{{ rke2_metrics_scraper_namespace }}"
+  register: _store_sts
+
+- name: Query application - {{ _store_name }}
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ rke2_config_path }}"
+    api_version: argoproj.io/v1alpha1
+    kind: Application
+    name: "{{ _store_name }}"
+    namespace: argocd
+  register: _store_application
+
+# A run that failed after deleting the StatefulSet left it to an automated
+# sync that may never come (see the deploy task below); this one sends the
+# explicit sync. Skipped while Argo CD is still syncing, as just after the
+# first install, when the StatefulSet doesn't exist yet either.
+- name: Recover a deleted statefulset - {{ _store_name }}
+  ansible.builtin.set_fact:
+    _store_recreate: true
+  when:
+    - _store_sts.resources | length == 0
+    - _store_application.resources | length > 0
+    - _app.operation is not defined
+    - _app.status.operationState.phase | default('') != 'Running'
+  vars:
+    _app: "{{ _store_application.resources[0] }}"
+
+- name: Reconcile the volume template - {{ _store_name }}
+  when: _store_sts.resources | length > 0
+  vars:
+    _template: "{{ _store_sts.resources[0].spec.volumeClaimTemplates[0] }}"
+    _template_size: "{{ _template.spec.resources.requests.storage }}"
+    _template_labels: "{{ _template.metadata.labels | default({}, true) }}"
+    _claim: "{{ _store_claim.resources | default([]) | first | default({}) }}"
+    _claim_size: "{{ _claim.spec.resources.requests.storage | default('0') }}"
+    _bytes_wanted: "{{ _store_volume_size | pokerops.rke2.quantity_bytes }}"
+    _bytes_claim: "{{ _claim_size | pokerops.rke2.quantity_bytes }}"
+    _bytes_template: "{{ _template_size | pokerops.rke2.quantity_bytes }}"
+    _grow: "{{ _claim != {} and _bytes_wanted | int > _bytes_claim | int }}"
+    _velero_key: velero.io/exclude-from-backup
+  block:
+    - name: Set volume claim facts - {{ _store_name }}
+      ansible.builtin.set_fact:
+        _store_claim_name: "{{ _template.metadata.name }}-{{ _store_name }}-0"
+
+    - name: Query volume claim - {{ _store_name }}
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ rke2_config_path }}"
+        kind: PersistentVolumeClaim
+        name: "{{ _store_claim_name }}"
+        namespace: "{{ rke2_metrics_scraper_namespace }}"
+      register: _store_claim
+
+    - name: Keep the volume size - {{ _store_name }}
+      ansible.builtin.set_fact:
+        _store_volume_size: "{{ _claim_size }}"
+      when: _bytes_wanted | int < _bytes_claim | int
+
+    - name: Report a smaller volume size - {{ _store_name }}
+      ansible.builtin.debug:
+        msg: >-
+          {{ _store_volume_var }} is {{ _store_volume_wanted }}, but
+          {{ _store_claim_name }} already requests {{ _claim_size }}, and a
+          volume claim can't shrink; keeping {{ _claim_size }}.
+      when: _store_volume_size != _store_volume_wanted
+
+    - name: Query storage class - {{ _store_name }}
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ rke2_config_path }}"
+        api_version: storage.k8s.io/v1
+        kind: StorageClass
+        name: "{{ _claim.spec.storageClassName }}"
+      register: _store_storage_class
+      when: _grow | bool
+
+    - name: Verify the storage class allows expansion - {{ _store_name }}
+      ansible.builtin.assert:
+        that: _class.allowVolumeExpansion | default(false) | bool
+        fail_msg: >-
+          {{ _store_claim_name }} can't grow from {{ _claim_size }} to
+          {{ _store_volume_size }}: its StorageClass
+          {{ _claim.spec.storageClassName }} doesn't set allowVolumeExpansion.
+        quiet: true
+      when: _grow | bool
+      vars:
+        _class: "{{ _store_storage_class.resources | first | default({}) }}"
+
+    - name: Grow the volume claim - {{ _store_name }}
+      kubernetes.core.k8s:
+        kubeconfig: "{{ rke2_config_path }}"
+        state: patched
+        kind: PersistentVolumeClaim
+        name: "{{ _store_claim_name }}"
+        namespace: "{{ rke2_metrics_scraper_namespace }}"
+        definition:
+          spec:
+            resources:
+              requests:
+                storage: "{{ _store_volume_size }}"
+      when: _grow | bool
+
+    - name: Set statefulset facts - {{ _store_name }}
+      ansible.builtin.set_fact:
+        _store_recreate: >-
+          {{ _bytes_wanted | int != _bytes_template | int
+             or _template_labels.get(_velero_key) != _store_labels_wanted.get(_velero_key) }}
+
+    # Self-heal would otherwise recreate it from the current values before
+    # the new ones are applied; applying the Application restores it.
+    - name: Pause automated sync of the application - {{ _store_name }}
+      kubernetes.core.k8s:
+        kubeconfig: "{{ rke2_config_path }}"
+        state: patched
+        merge_type: merge
+        api_version: argoproj.io/v1alpha1
+        kind: Application
+        name: "{{ _store_name }}"
+        namespace: argocd
+        definition:
+          spec:
+            syncPolicy:
+              automated: null
+      when: _store_recreate | bool
+
+    - name: Delete the statefulset, orphaning its pod - {{ _store_name }}
+      kubernetes.core.k8s:
+        kubeconfig: "{{ rke2_config_path }}"
+        state: absent
+        api_version: apps/v1
+        kind: StatefulSet
+        name: "{{ _store_name }}"
+        namespace: "{{ rke2_metrics_scraper_namespace }}"
+        delete_options:
+          propagationPolicy: Orphan
+        wait: true
+      when: _store_recreate | bool
+
+# A sync that failed on the old StatefulSet isn't retried automatically for
+# the same values, so a deleted one is recreated by an explicit sync, set
+# along with the values that need it.
+- name: Deploy application - {{ _store_name }}
+  kubernetes.core.k8s:
+    state: present
+    apply: true
+    kubeconfig: "{{ rke2_config_path }}"
+    resource_definition: "{{ _manifest | combine(_overrides, _sync, recursive=True) }}"
+  vars:
+    _manifest: "{{ lookup('ansible.builtin.template', _store_template) | from_yaml }}"
+    _velero_annotations:
+      backup.velero.io/backup-volumes-excludes: server-volume
+    _store_values_volume:
+      server:
+        podAnnotations: "{{ _store_velero_exclude | bool | ternary(_velero_annotations, {}) }}"
+        persistentVolume:
+          size: "{{ _store_volume_size }}"
+          extraLabels: "{{ _store_labels_wanted }}"
+    _overrides:
+      spec:
+        source:
+          helm:
+            valuesObject: "{{ _store_values | combine(_store_values_volume, recursive=True) }}"
+    _operation:
+      operation:
+        initiatedBy:
+          username: "pokerops.rke2"
+        retry: "{{ _manifest.spec.syncPolicy.retry }}"
+        sync:
+          prune: true
+          syncOptions: "{{ _manifest.spec.syncPolicy.syncOptions }}"
+    _sync: "{{ _store_recreate | bool | ternary(_operation, {}) }}"
+
+- name: Wait for the recreated statefulset - {{ _store_name }}
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ rke2_config_path }}"
+    api_version: apps/v1
+    kind: StatefulSet
+    name: "{{ _store_name }}"
+    namespace: "{{ rke2_metrics_scraper_namespace }}"
+  register: _store_sts_new
+  retries: "{{ _rke2_retry_num }}"
+  delay: "{{ _rke2_retry_delay }}"
+  until:
+    - _store_sts_new.resources | default([]) | length > 0
+    - (_template.spec.resources.requests.storage | pokerops.rke2.quantity_bytes)
+      == (_store_volume_size | pokerops.rke2.quantity_bytes)
+    - (_template.metadata.labels | default({}, true)).get(_velero_key) == _store_labels_wanted.get(_velero_key)
+    # The adopted pod is rolled when the pod template changed (the Velero
+    # annotation); these only hold once the controller has caught up.
+    - _sts.status.observedGeneration | default(0) == _sts.metadata.generation
+    - _sts.status.currentRevision | default('') == _sts.status.updateRevision | default('-')
+    - _sts.status.readyReplicas | default(0) == _sts.spec.replicas
+    - _sts.status.updatedReplicas | default(0) == _sts.spec.replicas
+  when: _store_recreate | bool
+  vars:
+    _sts: "{{ _store_sts_new.resources[0] }}"
+    _template: "{{ _sts.spec.volumeClaimTemplates[0] }}"
+    _velero_key: velero.io/exclude-from-backup
+
+- name: Reconcile the volume claim - {{ _store_name }}
+  when: _store_claim_name | length > 0
+  vars:
+    _velero_key: velero.io/exclude-from-backup
+    _claim: "{{ _store_claim.resources | default([]) | first | default({}) }}"
+    _claim_label: "{{ (_claim.metadata.labels | default({}, true)).get(_velero_key) }}"
+  block:
+    - name: Wait for the volume to grow - {{ _store_name }}
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ rke2_config_path }}"
+        kind: PersistentVolumeClaim
+        name: "{{ _store_claim_name }}"
+        namespace: "{{ rke2_metrics_scraper_namespace }}"
+      register: _store_claim_new
+      retries: "{{ _rke2_retry_num }}"
+      delay: "{{ _rke2_retry_delay }}"
+      until: >-
+        (_store_claim_new.resources[0].status.capacity.storage | default('0') | pokerops.rke2.quantity_bytes)
+        >= (_store_volume_size | pokerops.rke2.quantity_bytes)
+      when:
+        - _store_recreate | bool
+        - _claim != {}
+
+    # A null value removes the label in a merge patch
+    - name: Label the volume claim for Velero - {{ _store_name }}
+      kubernetes.core.k8s:
+        kubeconfig: "{{ rke2_config_path }}"
+        state: patched
+        merge_type: merge
+        kind: PersistentVolumeClaim
+        name: "{{ _store_claim_name }}"
+        namespace: "{{ rke2_metrics_scraper_namespace }}"
+        definition:
+          metadata:
+            labels: "{{ {_velero_key: _store_labels_wanted.get(_velero_key)} }}"
+      when:
+        - _claim != {}
+        - _claim_label != _store_labels_wanted.get(_velero_key)

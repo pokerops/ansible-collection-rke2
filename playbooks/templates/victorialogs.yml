@@ -27,6 +27,9 @@ spec:
           # Oldest days go first once the volume is this full, so a burst
           # can never fill it and stop ingestion.
           retentionMaxDiskUsagePercent: 85
+          # roles/components/tasks/store.yml sets
+          # the size it deploys with and the Velero exclusion
+          # (podAnnotations, extraLabels)
           persistentVolume:
             enabled: true
             size: "{{ rke2_logging_volume_size }}"
