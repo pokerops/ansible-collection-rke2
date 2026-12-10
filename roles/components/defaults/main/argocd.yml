@@ -38,7 +38,8 @@ rke2_argocd_values:
     replicas: "{{ rke2_argocd_reposerver_replicas }}"
   applicationSet:
     replicas: "{{ rke2_argocd_applicationset_replicas }}"
-  configs: "{{ rke2_argocd_values_configs | default({}) }}"
+  # rke2_argocd_values_configs merges over the repo-server timeout below
+  configs: "{{ _rke2_argocd_values_configs_base | combine(rke2_argocd_values_configs | default({}), recursive=True) }}"
   notifications: "{{ rke2_argocd_values_notifications | default({}) }}"
   global:
     # JSON for server, controller, repo-server, applicationset, notifications
@@ -48,13 +49,23 @@ rke2_argocd_values:
     env:
       - name: ARGOCD_EXEC_TIMEOUT
         value: "{{ rke2_argocd_exec_timeout }}"
+# ARGOCD_EXEC_TIMEOUT bounds each command the repo-server runs (git fetch,
+# helm template, ...); the controller's own limit on a manifest request
+# (Argo's default 60s) bounds the whole request, which can queue for the
+# repo-server and run a fetch and a render in turn. A lower controller limit
+# cuts fetches off whatever the exec timeout, so it's derived at twice the
+# exec timeout: a full-length fetch plus a render.
+_rke2_argocd_reposerver_timeout: "{{ (rke2_argocd_exec_timeout | pokerops.rke2.duration_seconds) * 2 }}"
+_rke2_argocd_values_configs_base:
+  params:
+    controller.repo.server.timeout.seconds: "{{ _rke2_argocd_reposerver_timeout }}"
 rke2_argocd_apps_deploy: true
 rke2_argocd_apps_chart:
   name: "argocd-apps"
   namespace: "argocd"
   repo: "https://argoproj.github.io/argo-helm"
   release: "2.0.10"
-rke2_argocd_apps_pokerops_revision: 0.12.5
+rke2_argocd_apps_pokerops_revision: 0.12.6
 rke2_argocd_apps_values_extra: {}
 rke2_argocd_apps_directory_include: "{*.yml,*.yaml}"
 rke2_argocd_apps_directory_exclude: ""
