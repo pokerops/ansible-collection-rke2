@@ -278,6 +278,16 @@ and the VictoriaMetrics store and Alloy collector are not deployed. A glob
 the collection can't read the way Argo CD does (an unterminated `{`, `[` or
 escape, or an empty alternative) fails the play rather than guessing.
 
+The optional operators get the same treatment: a cluster that leaves
+`strimzi.yml` or `trivy-operator.yml` out of the globs skips their
+monitoring resources too, e.g. to deploy everything but Strimzi:
+
+```yaml
+rke2_argocd_apps_directory_exclude: "strimzi.yml"
+```
+
+Excluding an app on a cluster that already runs it makes Argo CD prune it.
+
 ## FRR test router
 
 `pokerops.rke2.frr` runs [FRR](https://frrouting.org/) in a Docker container on the host
