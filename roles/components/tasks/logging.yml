@@ -35,22 +35,8 @@
   delay: "{{ _rke2_retry_delay }}"
   until: _vectorpipeline_crd.resources | default([]) | length > 0
 
-- name: Deploy VictoriaLogs application
-  kubernetes.core.k8s:
-    state: present
-    apply: true
-    kubeconfig: "{{ rke2_config_path }}"
-    resource_definition: "{{ _victorialogs_manifest | combine(_victorialogs_overrides, recursive=True) }}"
-  vars:
-    _victorialogs_manifest: "{{ lookup('ansible.builtin.template', 'templates/victorialogs.yml') | from_yaml }}"
-    _victorialogs_overrides:
-      spec:
-        source:
-          helm:
-            valuesObject:
-              server:
-                serviceMonitor:
-                  enabled: "{{ _rke2_metrics_deploy | bool }}"
+- name: Include VictoriaLogs tasks
+  ansible.builtin.include_tasks: victorialogs.yml
 
 - name: Deploy vector collector
   kubernetes.core.k8s:
