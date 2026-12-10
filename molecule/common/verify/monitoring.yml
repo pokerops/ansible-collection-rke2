@@ -854,3 +854,69 @@
           histogram buckets or carry the __tmp_keep marker label; Alloy's
           vector allowlist rules are not applied.
         success_msg: Only allowlisted vector metrics are forwarded
+
+# Raising rke2_logging_volume_size on a running store: the claim grows in
+# place and Argo CD recreates the StatefulSet, whose volumeClaimTemplates it
+# can't update. Last, as the store restarts. Later deploys at the scenario's
+# smaller size keep the grown claim.
+- name: Verify the local log store volume grows
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - ../../../playbooks/vars/main.yml
+    - vars/victorialogs.yml
+  vars:
+    _vl_grown_size: 6Gi
+  tasks:
+    - name: Grow the VictoriaLogs volume
+      ansible.builtin.include_role:
+        name: pokerops.rke2.components
+        tasks_from: victorialogs.yml
+      vars:
+        rke2_config_path: "{{ molecule_local_kubeconfig }}"
+        rke2_logging_volume_size: "{{ _vl_grown_size }}"
+
+    - name: Query the VictoriaLogs volume claim
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ molecule_local_kubeconfig }}"
+        kind: PersistentVolumeClaim
+        namespace: "{{ _vl_namespace }}"
+      register: _vl_claims_all
+
+    - name: Query the VictoriaLogs application
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ molecule_local_kubeconfig }}"
+        api_version: argoproj.io/v1alpha1
+        kind: Application
+        name: "{{ _vl_name }}"
+        namespace: argocd
+      register: _vl_app
+      retries: 30
+      delay: 10
+      until:
+        - _vl_app.resources | length > 0
+        - _vl_app.resources[0].status.sync.status | default('') == 'Synced'
+        - _vl_app.resources[0].status.health.status | default('') == 'Healthy'
+      failed_when: false
+
+    - name: Verify the VictoriaLogs volume grew
+      ansible.builtin.assert:
+        that:
+          - _vl_claims | length == 1
+          - (_capacity | pokerops.rke2.quantity_bytes) >= (_vl_grown_size | pokerops.rke2.quantity_bytes)
+          - _app.status.sync.status | default('') == 'Synced'
+          - _app.status.health.status | default('') == 'Healthy'
+          - _app.spec.syncPolicy.automated.selfHeal | default(false)
+        fail_msg: >-
+          Expected one {{ _vl_grown_size }} claim and a synced, healthy,
+          self-healing application; claims
+          {{ _vl_claims | map(attribute='metadata.name') | list }}
+          at {{ _capacity }}, application {{ _app.status.sync.status | default('missing') }}
+          / {{ _app.status.health.status | default('missing') }}
+          ({{ _app.status.operationState.message | default('') }}).
+        success_msg: "The VictoriaLogs volume grew to {{ _capacity }} and its application is synced"
+      vars:
+        _vl_claims: "{{ _vl_claims_all.resources | selectattr('metadata.name', 'match', '.*-' ~ _vl_name ~ '-0$') | list }}"
+        _capacity: "{{ (_vl_claims | first | default({})).status.capacity.storage | default('0') }}"
+        _app: "{{ _vl_app.resources | first | default({}) }}"

@@ -1,0 +1,192 @@
+---
+# The chart sizes the store's volume through the StatefulSet's
+# volumeClaimTemplates, which the API server won't update in place, so
+# Argo CD fails to sync a new rke2_logging_volume_size. When it grows, the
+# claim is grown here and the StatefulSet deleted with its pod orphaned
+# (still serving) for Argo CD to recreate from the new values. A claim can't
+# shrink, so a smaller size keeps the claim's.
+- name: Set VictoriaLogs volume facts
+  ansible.builtin.set_fact:
+    _victorialogs_volume_size: "{{ rke2_logging_volume_size }}"
+    _victorialogs_recreate: false
+
+- name: Query VictoriaLogs statefulset
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ rke2_config_path }}"
+    api_version: apps/v1
+    kind: StatefulSet
+    name: victoria-logs
+    namespace: "{{ rke2_metrics_scraper_namespace }}"
+  register: _victorialogs_sts
+
+- name: Resize the VictoriaLogs volume
+  when: _victorialogs_sts.resources | length > 0
+  vars:
+    _template: "{{ _victorialogs_sts.resources[0].spec.volumeClaimTemplates[0] }}"
+    _template_size: "{{ _template.spec.resources.requests.storage }}"
+    _claim_name: "{{ _template.metadata.name }}-victoria-logs-0"
+    _claim: "{{ _victorialogs_claim.resources | default([]) | first | default({}) }}"
+    _claim_size: "{{ _claim.spec.resources.requests.storage | default('0') }}"
+    _bytes_wanted: "{{ _victorialogs_volume_size | pokerops.rke2.quantity_bytes }}"
+    _bytes_claim: "{{ _claim_size | pokerops.rke2.quantity_bytes }}"
+    _bytes_template: "{{ _template_size | pokerops.rke2.quantity_bytes }}"
+    _grow: "{{ _claim != {} and _bytes_wanted | int > _bytes_claim | int }}"
+  block:
+    - name: Query VictoriaLogs volume claim
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ rke2_config_path }}"
+        kind: PersistentVolumeClaim
+        name: "{{ _claim_name }}"
+        namespace: "{{ rke2_metrics_scraper_namespace }}"
+      register: _victorialogs_claim
+
+    - name: Keep the VictoriaLogs volume size
+      ansible.builtin.set_fact:
+        _victorialogs_volume_size: "{{ _claim_size }}"
+      when: _bytes_wanted | int < _bytes_claim | int
+
+    - name: Report a smaller VictoriaLogs volume size
+      ansible.builtin.debug:
+        msg: >-
+          rke2_logging_volume_size is {{ rke2_logging_volume_size }}, but
+          {{ _claim_name }} already requests {{ _claim_size }}, and a volume
+          claim can't shrink; keeping {{ _claim_size }}.
+      when: _victorialogs_volume_size != rke2_logging_volume_size
+
+    - name: Query VictoriaLogs storage class
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ rke2_config_path }}"
+        api_version: storage.k8s.io/v1
+        kind: StorageClass
+        name: "{{ _claim.spec.storageClassName }}"
+      register: _victorialogs_storage_class
+      when: _grow | bool
+
+    - name: Verify the VictoriaLogs storage class allows expansion
+      ansible.builtin.assert:
+        that: _class.allowVolumeExpansion | default(false) | bool
+        fail_msg: >-
+          {{ _claim_name }} can't grow from {{ _claim_size }} to
+          {{ _victorialogs_volume_size }}: its StorageClass
+          {{ _claim.spec.storageClassName }} doesn't set allowVolumeExpansion.
+        quiet: true
+      when: _grow | bool
+      vars:
+        _class: "{{ _victorialogs_storage_class.resources | first | default({}) }}"
+
+    - name: Grow the VictoriaLogs volume claim
+      kubernetes.core.k8s:
+        kubeconfig: "{{ rke2_config_path }}"
+        state: patched
+        kind: PersistentVolumeClaim
+        name: "{{ _claim_name }}"
+        namespace: "{{ rke2_metrics_scraper_namespace }}"
+        definition:
+          spec:
+            resources:
+              requests:
+                storage: "{{ _victorialogs_volume_size }}"
+      when: _grow | bool
+
+    - name: Set VictoriaLogs statefulset facts
+      ansible.builtin.set_fact:
+        _victorialogs_recreate: "{{ _bytes_wanted | int != _bytes_template | int }}"
+
+    # Self-heal would otherwise recreate it from the current values before
+    # the new ones are applied; applying the Application restores it.
+    - name: Pause automated sync of the VictoriaLogs application
+      kubernetes.core.k8s:
+        kubeconfig: "{{ rke2_config_path }}"
+        state: patched
+        merge_type: merge
+        api_version: argoproj.io/v1alpha1
+        kind: Application
+        name: victoria-logs
+        namespace: argocd
+        definition:
+          spec:
+            syncPolicy:
+              automated: null
+      when: _victorialogs_recreate | bool
+
+    - name: Delete the VictoriaLogs statefulset, orphaning its pod
+      kubernetes.core.k8s:
+        kubeconfig: "{{ rke2_config_path }}"
+        state: absent
+        api_version: apps/v1
+        kind: StatefulSet
+        name: victoria-logs
+        namespace: "{{ rke2_metrics_scraper_namespace }}"
+        delete_options:
+          propagationPolicy: Orphan
+        wait: true
+      when: _victorialogs_recreate | bool
+
+# A sync that failed on the old StatefulSet isn't retried automatically for
+# the same values, so a deleted one is recreated by an explicit sync, set
+# along with the values that need it.
+- name: Deploy VictoriaLogs application
+  kubernetes.core.k8s:
+    state: present
+    apply: true
+    kubeconfig: "{{ rke2_config_path }}"
+    resource_definition: "{{ _victorialogs_manifest | combine(_victorialogs_overrides, _victorialogs_sync, recursive=True) }}"
+  vars:
+    _victorialogs_manifest: "{{ lookup('ansible.builtin.template', 'templates/victorialogs.yml') | from_yaml }}"
+    _victorialogs_overrides:
+      spec:
+        source:
+          helm:
+            valuesObject:
+              server:
+                persistentVolume:
+                  size: "{{ _victorialogs_volume_size }}"
+                serviceMonitor:
+                  enabled: "{{ _rke2_metrics_deploy | bool }}"
+    _victorialogs_operation:
+      operation:
+        initiatedBy:
+          username: "pokerops.rke2"
+        retry: "{{ _victorialogs_manifest.spec.syncPolicy.retry }}"
+        sync:
+          prune: true
+          syncOptions: "{{ _victorialogs_manifest.spec.syncPolicy.syncOptions }}"
+    _victorialogs_sync: "{{ _victorialogs_recreate | bool | ternary(_victorialogs_operation, {}) }}"
+
+- name: Wait for the resized VictoriaLogs volume
+  when: _victorialogs_recreate | bool
+  vars:
+    _bytes_wanted: "{{ _victorialogs_volume_size | pokerops.rke2.quantity_bytes }}"
+  block:
+    - name: Wait for the VictoriaLogs statefulset to be recreated
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ rke2_config_path }}"
+        api_version: apps/v1
+        kind: StatefulSet
+        name: victoria-logs
+        namespace: "{{ rke2_metrics_scraper_namespace }}"
+      register: _victorialogs_sts_new
+      retries: "{{ _rke2_retry_num }}"
+      delay: "{{ _rke2_retry_delay }}"
+      until:
+        - _victorialogs_sts_new.resources | default([]) | length > 0
+        - (_size | pokerops.rke2.quantity_bytes) == (_bytes_wanted | int)
+        - _sts.status.readyReplicas | default(0) == _sts.spec.replicas
+        - _sts.status.updatedReplicas | default(0) == _sts.spec.replicas
+      vars:
+        _sts: "{{ _victorialogs_sts_new.resources[0] }}"
+        _size: "{{ _sts.spec.volumeClaimTemplates[0].spec.resources.requests.storage }}"
+
+    - name: Wait for the VictoriaLogs volume to grow
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ rke2_config_path }}"
+        kind: PersistentVolumeClaim
+        name: "{{ _victorialogs_claim.resources[0].metadata.name }}"
+        namespace: "{{ rke2_metrics_scraper_namespace }}"
+      register: _victorialogs_claim_new
+      retries: "{{ _rke2_retry_num }}"
+      delay: "{{ _rke2_retry_delay }}"
+      until: >-
+        (_victorialogs_claim_new.resources[0].status.capacity.storage | default('0') | pokerops.rke2.quantity_bytes)
+        >= (_bytes_wanted | int)
+      when: _victorialogs_claim.resources | default([]) | length > 0
