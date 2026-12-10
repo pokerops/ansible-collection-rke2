@@ -24,6 +24,7 @@ roles/components/tasks/monitoring.yml var-naming[no-role-prefix]
 roles/components/tasks/nginx.yml var-naming[no-role-prefix]
 roles/components/tasks/policies.yml var-naming[no-role-prefix]
 roles/components/tasks/traefik.yml var-naming[no-role-prefix]
+roles/components/tasks/victorialogs.yml var-naming[no-role-prefix]
 # The secrets role keeps the collection's rke2_ prefix too
 roles/secrets/defaults/main/main.yml var-naming[no-role-prefix]
 # No changelog: releases are described in the GitHub release notes
