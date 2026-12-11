@@ -879,26 +879,29 @@
     - name: Verify the store volumes are excluded
       ansible.builtin.assert:
         that:
-          - _sts | length == 1
-          - _template_labels.get(_velero_key) == 'true'
-          - _claims | length == 1
-          - (_claims[0].metadata.labels | default({}, true)).get(_velero_key) == 'true'
-          - _pods | length == 1
-          - (_pods[0].metadata.annotations | default({}, true)).get(_velero_annotation) == 'server-volume'
+          - _found == [1, 1, 1]
+          - _template_label == 'true'
+          - _claim_label == 'true'
+          - _pod_annotation == 'server-volume'
         fail_msg: >-
-          {{ item }}: expected the {{ _velero_key }} label on its volume
-          template ({{ _template_labels }}) and claim
-          ({{ _claims | map(attribute='metadata.labels') | list }}), and
-          {{ _velero_annotation }}=server-volume on its pod
-          ({{ _pods | map(attribute='metadata.annotations') | list }}).
+          {{ item }}: expected one statefulset, claim and pod (found
+          {{ _found }}), the {{ _velero_key }} label on the volume template
+          (got {{ _template_label }}) and the claim (got {{ _claim_label }}),
+          and {{ _velero_annotation }}=server-volume on the pod (got
+          {{ _pod_annotation }}).
         success_msg: "{{ item }} is excluded from Velero backups"
       loop: [victoria-logs, victoria-metrics]
       vars:
         _all: "{{ _store_query.results | items2dict(key_name='item', value_name='resources') }}"
         _sts: "{{ _all.StatefulSet | selectattr('metadata.name', 'equalto', item) | list }}"
-        _template_labels: "{{ (_sts | first | default({})).spec.volumeClaimTemplates[0].metadata.labels | default({}, true) }}"
         _claims: "{{ _all.PersistentVolumeClaim | selectattr('metadata.name', 'match', '.*-' ~ item ~ '-0$') | list }}"
         _pods: "{{ _all.Pod | selectattr('metadata.name', 'equalto', item ~ '-0') | list }}"
+        _found: "{{ [_sts | length, _claims | length, _pods | length] }}"
+        _template: "{{ ((_sts | first | default({})).spec | default({})).volumeClaimTemplates | default([{}]) | first }}"
+        _template_label: "{{ ((_template.metadata | default({})).labels | default({}, true)).get(_velero_key, 'none') }}"
+        _claim_label: "{{ (((_claims | first | default({})).metadata | default({})).labels | default({}, true)).get(_velero_key, 'none') }}"
+        _pod_annotation: >-
+          {{ (((_pods | first | default({})).metadata | default({})).annotations | default({}, true)).get(_velero_annotation, 'none') }}
 
 # Raising rke2_logging_volume_size on a running store: the claim grows in
 # place and Argo CD recreates the StatefulSet, whose volumeClaimTemplates it
@@ -1016,30 +1019,34 @@
     - name: Verify the VictoriaMetrics volume is no longer excluded
       ansible.builtin.assert:
         that:
-          - _sts | length == 1
-          - _velero_key not in _template_labels
-          - _claims | length == 1
-          - _velero_key not in (_claims[0].metadata.labels | default({}, true))
-          - _pods | length == 1
-          - _velero_annotation not in (_pods[0].metadata.annotations | default({}, true))
-          - _app.status.sync.status | default('') == 'Synced'
-          - _app.status.health.status | default('') == 'Healthy'
-          - _app.spec.syncPolicy.automated.selfHeal | default(false)
+          - _found == [1, 1, 1]
+          - _template_label == 'none'
+          - _claim_label == 'none'
+          - _pod_annotation == 'none'
+          - _app_sync == 'Synced'
+          - _app_health == 'Healthy'
+          - _app_self_heal | bool
         fail_msg: >-
-          Expected no {{ _velero_key }} label on the volume template
-          ({{ _template_labels }}) or claim
-          ({{ _claims | map(attribute='metadata.labels') | list }}), no
-          {{ _velero_annotation }} on the pod
-          ({{ _pods | map(attribute='metadata.annotations') | list }}), and a
-          synced, healthy, self-healing application
-          ({{ _app.status.sync.status | default('missing') }}
-          / {{ _app.status.health.status | default('missing') }}:
-          {{ _app.status.operationState.message | default('') }}).
+          Expected one statefulset, claim and pod (found {{ _found }}), no
+          {{ _velero_key }} label on the volume template (got
+          {{ _template_label }}) or the claim (got {{ _claim_label }}), no
+          {{ _velero_annotation }} on the pod (got {{ _pod_annotation }}), and
+          a synced, healthy, self-healing application (got {{ _app_sync }} /
+          {{ _app_health }}, selfHeal {{ _app_self_heal }}:
+          {{ ((_app.status | default({})).operationState | default({})).message | default('') }}).
         success_msg: "The VictoriaMetrics volume is backed up again and its application is synced"
       vars:
         _all: "{{ _vm_query.results | items2dict(key_name='item', value_name='resources') }}"
         _sts: "{{ _all.StatefulSet | selectattr('metadata.name', 'equalto', _vm_name) | list }}"
-        _template_labels: "{{ (_sts | first | default({})).spec.volumeClaimTemplates[0].metadata.labels | default({}, true) }}"
         _claims: "{{ _all.PersistentVolumeClaim | selectattr('metadata.name', 'match', '.*-' ~ _vm_name ~ '-0$') | list }}"
         _pods: "{{ _all.Pod | selectattr('metadata.name', 'equalto', _vm_name ~ '-0') | list }}"
+        _found: "{{ [_sts | length, _claims | length, _pods | length] }}"
+        _template: "{{ ((_sts | first | default({})).spec | default({})).volumeClaimTemplates | default([{}]) | first }}"
+        _template_label: "{{ ((_template.metadata | default({})).labels | default({}, true)).get(_velero_key, 'none') }}"
+        _claim_label: "{{ (((_claims | first | default({})).metadata | default({})).labels | default({}, true)).get(_velero_key, 'none') }}"
+        _pod_annotation: >-
+          {{ (((_pods | first | default({})).metadata | default({})).annotations | default({}, true)).get(_velero_annotation, 'none') }}
         _app: "{{ _vm_app.resources | first | default({}) }}"
+        _app_sync: "{{ ((_app.status | default({})).sync | default({})).status | default('missing') }}"
+        _app_health: "{{ ((_app.status | default({})).health | default({})).status | default('missing') }}"
+        _app_self_heal: "{{ (((_app.spec | default({})).syncPolicy | default({})).automated | default({}, true)).selfHeal | default(false) }}"
