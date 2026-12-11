@@ -59,6 +59,7 @@ Cluster wide parameters
 | rke2_logging_retention_days               |                                    3 | int    | Days the local log store (VictoriaLogs) keeps logs; the oldest go first past 85% disk use                        | no       |
 | rke2_logging_volume_size                  |                                  5Gi | string | Local log store volume size                                                                                      | no       |
 | rke2_logging_storage_class                |                                      | string | Local log store storage class; empty uses the cluster default                                                    | no       |
+| rke2_logging_velero_exclude               |                                 true | bool   | Keep the local log store volume out of Velero backups, see [Store volumes](#store-volumes)                       | no       |
 | rke2_kubevip_address                      |                                   "" | string | Control plane floating IP held by kube-vip (L2/ARP); "" disables kube-vip                                        | no       |
 | rke2_registration_address                 |                                   "" | string | Load balancer agents register through, see [Supervisor addresses](#supervisor-addresses); servers never use it   | no       |
 | rke2_registration_port                    |                                 9345 | int    | Supervisor port on rke2_registration_address                                                                     | no       |
@@ -94,6 +95,7 @@ Cluster wide parameters
 | rke2_metrics_store_volume_size            |                                  5Gi | string | Local metrics store volume size                                                                                  | no       |
 | rke2_metrics_store_storage_class          |                                      | string | Local metrics store storage class; empty uses the cluster default                                                | no       |
 | rke2_metrics_store_memory                 |                                512Mi | string | Memory limit for the cluster-local VictoriaMetrics store                                                         | no       |
+| rke2_metrics_store_velero_exclude         |                                 true | bool   | Keep the local metrics store volume out of Velero backups, see [Store volumes](#store-volumes)                   | no       |
 | rke2_metrics_cluster_id                   |              {{ rke2_cluster_name }} | string | Cluster label stamped on every metric                                                                            | no       |
 | rke2_metrics_tls_enabled                  |                                false | bool   | Use mTLS from Alloy to the remote metrics ingestor                                                               | no       |
 | rke2_metrics_scraper_memory               |                                  1Gi | string | Memory limit for the Alloy metrics collector                                                                     | no       |
@@ -287,6 +289,35 @@ rke2_argocd_apps_directory_exclude: "strimzi.yml"
 ```
 
 Excluding an app on a cluster that already runs it makes Argo CD prune it.
+
+## Store volumes
+
+The local VictoriaLogs and VictoriaMetrics stores each keep their data on one
+volume claim, `server-volume-victoria-logs-0` and
+`server-volume-victoria-metrics-0` in the `monitoring` namespace.
+
+**Size.** Raising `rke2_logging_volume_size` or
+`rke2_metrics_store_volume_size` grows the claim in place; its StorageClass
+must set `allowVolumeExpansion`. A claim can't shrink, so a smaller size keeps
+the claim's.
+
+**Backups.** By default Velero leaves both volumes out
+(`rke2_logging_velero_exclude`, `rke2_metrics_store_velero_exclude`). Their
+data only lives a few days and the remote endpoints hold the record, and the
+stores merge and delete their part files constantly, which fails file-system
+backups that list a directory and then open its files; a failed volume can
+hold up Velero's whole backup queue for the backup's `itemOperationTimeout`.
+Excluded, the store pod carries
+`backup.velero.io/backup-volumes-excludes: server-volume` (file-system backups
+in opt-out mode) and the claim `velero.io/exclude-from-backup: "true"` (every
+backup, snapshots included). A restore then leaves the store to start empty on
+a new claim. Before this default, these volumes were backed up wherever Velero
+backed up every volume; set the variables to `false` to keep doing so.
+
+The StatefulSet's volume template can't change in place, so a new size or
+exclusion setting on a running store deletes the StatefulSet, leaving its pod
+serving, and Argo CD recreates it from the new values; the store restarts
+once.
 
 ## FRR test router
 

@@ -1,10 +1,6 @@
 ---
-- name: Deploy VictoriaMetrics application
-  kubernetes.core.k8s:
-    state: present
-    apply: true
-    kubeconfig: "{{ rke2_config_path }}"
-    resource_definition: "{{ lookup('ansible.builtin.template', 'templates/victoriametrics.yml') | from_yaml }}"
+- name: Include VictoriaMetrics tasks
+  ansible.builtin.include_tasks: victoriametrics.yml
 
 - name: Deploy alloy collector
   kubernetes.core.k8s:

@@ -855,10 +855,58 @@
           vector allowlist rules are not applied.
         success_msg: Only allowlisted vector metrics are forwarded
 
+# Both stores' volumes are excluded from Velero by default: the pod
+# annotation for file-system backups, the label on the claim and on the
+# template that stamps new ones for every backup.
+- name: Verify the local stores are excluded from Velero backups
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - vars/victorialogs.yml
+  vars:
+    _velero_key: velero.io/exclude-from-backup
+    _velero_annotation: backup.velero.io/backup-volumes-excludes
+  tasks:
+    - name: Query the store statefulsets, claims and pods
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ molecule_local_kubeconfig }}"
+        kind: "{{ item }}"
+        namespace: "{{ _vl_namespace }}"
+      loop: [StatefulSet, PersistentVolumeClaim, Pod]
+      register: _store_query
+
+    - name: Verify the store volumes are excluded
+      ansible.builtin.assert:
+        that:
+          - _found == [1, 1, 1]
+          - _template_label == 'true'
+          - _claim_label == 'true'
+          - _pod_annotation == 'server-volume'
+        fail_msg: >-
+          {{ item }}: expected one statefulset, claim and pod (found
+          {{ _found }}), the {{ _velero_key }} label on the volume template
+          (got {{ _template_label }}) and the claim (got {{ _claim_label }}),
+          and {{ _velero_annotation }}=server-volume on the pod (got
+          {{ _pod_annotation }}).
+        success_msg: "{{ item }} is excluded from Velero backups"
+      loop: [victoria-logs, victoria-metrics]
+      vars:
+        _all: "{{ _store_query.results | items2dict(key_name='item', value_name='resources') }}"
+        _sts: "{{ _all.StatefulSet | selectattr('metadata.name', 'equalto', item) | list }}"
+        _claims: "{{ _all.PersistentVolumeClaim | selectattr('metadata.name', 'match', '.*-' ~ item ~ '-0$') | list }}"
+        _pods: "{{ _all.Pod | selectattr('metadata.name', 'equalto', item ~ '-0') | list }}"
+        _found: "{{ [_sts | length, _claims | length, _pods | length] }}"
+        _template: "{{ ((_sts | first | default({})).spec | default({})).volumeClaimTemplates | default([{}]) | first }}"
+        _template_label: "{{ ((_template.metadata | default({})).labels | default({}, true)).get(_velero_key, 'none') }}"
+        _claim_label: "{{ (((_claims | first | default({})).metadata | default({})).labels | default({}, true)).get(_velero_key, 'none') }}"
+        _pod_annotation: >-
+          {{ (((_pods | first | default({})).metadata | default({})).annotations | default({}, true)).get(_velero_annotation, 'none') }}
+
 # Raising rke2_logging_volume_size on a running store: the claim grows in
 # place and Argo CD recreates the StatefulSet, whose volumeClaimTemplates it
-# can't update. Last, as the store restarts. Later deploys at the scenario's
-# smaller size keep the grown claim.
+# can't update. The claim keeps its Velero label. Late, as the store
+# restarts. Later deploys at the scenario's smaller size keep the grown claim.
 - name: Verify the local log store volume grows
   hosts: localhost
   connection: local
@@ -905,6 +953,7 @@
         that:
           - _vl_claims | length == 1
           - (_capacity | pokerops.rke2.quantity_bytes) >= (_vl_grown_size | pokerops.rke2.quantity_bytes)
+          - (_vl_claims[0].metadata.labels | default({}, true)).get('velero.io/exclude-from-backup') == 'true'
           - _app.status.sync.status | default('') == 'Synced'
           - _app.status.health.status | default('') == 'Healthy'
           - _app.spec.syncPolicy.automated.selfHeal | default(false)
@@ -920,3 +969,84 @@
         _vl_claims: "{{ _vl_claims_all.resources | selectattr('metadata.name', 'match', '.*-' ~ _vl_name ~ '-0$') | list }}"
         _capacity: "{{ (_vl_claims | first | default({})).status.capacity.storage | default('0') }}"
         _app: "{{ _vl_app.resources | first | default({}) }}"
+
+# Opting a running store back into Velero backups: the volume template's
+# label can't change in place either, so Argo CD recreates the StatefulSet,
+# and the existing claim loses the label. Last, as the store restarts.
+- name: Verify the local metrics store can be backed up again
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - ../../../playbooks/vars/main.yml
+    - vars/victoriametrics.yml
+  vars:
+    _velero_key: velero.io/exclude-from-backup
+    _velero_annotation: backup.velero.io/backup-volumes-excludes
+  tasks:
+    - name: Include the VictoriaMetrics volume in backups
+      ansible.builtin.include_role:
+        name: pokerops.rke2.components
+        tasks_from: victoriametrics.yml
+      vars:
+        rke2_config_path: "{{ molecule_local_kubeconfig }}"
+        rke2_metrics_store_velero_exclude: false
+
+    - name: Query the VictoriaMetrics application
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ molecule_local_kubeconfig }}"
+        api_version: argoproj.io/v1alpha1
+        kind: Application
+        name: "{{ _vm_name }}"
+        namespace: argocd
+      register: _vm_app
+      retries: 30
+      delay: 10
+      until:
+        - _vm_app.resources | length > 0
+        - _vm_app.resources[0].status.sync.status | default('') == 'Synced'
+        - _vm_app.resources[0].status.health.status | default('') == 'Healthy'
+      failed_when: false
+
+    - name: Query the VictoriaMetrics statefulset, claim and pod
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ molecule_local_kubeconfig }}"
+        kind: "{{ item }}"
+        namespace: "{{ _vm_namespace }}"
+      loop: [StatefulSet, PersistentVolumeClaim, Pod]
+      register: _vm_query
+
+    - name: Verify the VictoriaMetrics volume is no longer excluded
+      ansible.builtin.assert:
+        that:
+          - _found == [1, 1, 1]
+          - _template_label == 'none'
+          - _claim_label == 'none'
+          - _pod_annotation == 'none'
+          - _app_sync == 'Synced'
+          - _app_health == 'Healthy'
+          - _app_self_heal | bool
+        fail_msg: >-
+          Expected one statefulset, claim and pod (found {{ _found }}), no
+          {{ _velero_key }} label on the volume template (got
+          {{ _template_label }}) or the claim (got {{ _claim_label }}), no
+          {{ _velero_annotation }} on the pod (got {{ _pod_annotation }}), and
+          a synced, healthy, self-healing application (got {{ _app_sync }} /
+          {{ _app_health }}, selfHeal {{ _app_self_heal }}:
+          {{ ((_app.status | default({})).operationState | default({})).message | default('') }}).
+        success_msg: "The VictoriaMetrics volume is backed up again and its application is synced"
+      vars:
+        _all: "{{ _vm_query.results | items2dict(key_name='item', value_name='resources') }}"
+        _sts: "{{ _all.StatefulSet | selectattr('metadata.name', 'equalto', _vm_name) | list }}"
+        _claims: "{{ _all.PersistentVolumeClaim | selectattr('metadata.name', 'match', '.*-' ~ _vm_name ~ '-0$') | list }}"
+        _pods: "{{ _all.Pod | selectattr('metadata.name', 'equalto', _vm_name ~ '-0') | list }}"
+        _found: "{{ [_sts | length, _claims | length, _pods | length] }}"
+        _template: "{{ ((_sts | first | default({})).spec | default({})).volumeClaimTemplates | default([{}]) | first }}"
+        _template_label: "{{ ((_template.metadata | default({})).labels | default({}, true)).get(_velero_key, 'none') }}"
+        _claim_label: "{{ (((_claims | first | default({})).metadata | default({})).labels | default({}, true)).get(_velero_key, 'none') }}"
+        _pod_annotation: >-
+          {{ (((_pods | first | default({})).metadata | default({})).annotations | default({}, true)).get(_velero_annotation, 'none') }}
+        _app: "{{ _vm_app.resources | first | default({}) }}"
+        _app_sync: "{{ ((_app.status | default({})).sync | default({})).status | default('missing') }}"
+        _app_health: "{{ ((_app.status | default({})).health | default({})).status | default('missing') }}"
+        _app_self_heal: "{{ (((_app.spec | default({})).syncPolicy | default({})).automated | default({}, true)).selfHeal | default(false) }}"
