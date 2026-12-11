@@ -37,6 +37,21 @@ def test_monitoring_globs(match, include, exclude, expected):
 
 
 @pytest.mark.parametrize(
+    ("include", "exclude", "expected"),
+    [
+        (DEFAULT_INCLUDE, "", True),
+        (WPN_INCLUDE, "", True),
+        # leaving strimzi out, alone and next to the monitoring exclusion
+        (DEFAULT_INCLUDE, "strimzi.yml", False),
+        (DEFAULT_INCLUDE, "{prometheus-crds.yml,strimzi.yml}", False),
+        ("{reflector.yml,keel.yml}", "", False),
+    ],
+)
+def test_strimzi_globs(match, include, exclude, expected):
+    assert match("strimzi.yml", include, exclude) is expected
+
+
+@pytest.mark.parametrize(
     ("pattern", "path", "expected"),
     [
         ("*.yml", "a.yml", True),

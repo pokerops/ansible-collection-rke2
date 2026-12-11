@@ -111,3 +111,9 @@ _rke2_trivy_deploy: >-
   {{ rke2_argocd_apps_deploy | bool
      and 'trivy-operator.yml' | pokerops.rke2.argocd_directory_match(
            rke2_argocd_apps_directory_include, rke2_argocd_apps_directory_exclude) }}
+# So is strimzi; its Kafka metrics config and PodMonitors go in the namespace
+# Argo CD creates for it.
+_rke2_strimzi_deploy: >-
+  {{ rke2_argocd_apps_deploy | bool
+     and 'strimzi.yml' | pokerops.rke2.argocd_directory_match(
+           rke2_argocd_apps_directory_include, rke2_argocd_apps_directory_exclude) }}

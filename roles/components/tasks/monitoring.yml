@@ -21,9 +21,9 @@
     kubeconfig: "{{ rke2_config_path }}"
     kind: Namespace
     name: "{{ item }}"
-  loop:
-    - "{{ rke2_strimzi_namespace | default('strimzi') }}"
-    - postgres-operator
+  loop: >-
+    {{ ([rke2_strimzi_namespace | default('strimzi')] if _rke2_strimzi_deploy | bool else [])
+       + ['postgres-operator'] }}
   register: _operator_namespace
   retries: "{{ _rke2_retry_num }}"
   delay: "{{ _rke2_retry_delay }}"
@@ -35,6 +35,7 @@
     apply: true
     kubeconfig: "{{ rke2_config_path }}"
     resource_definition: "{{ lookup('ansible.builtin.template', 'templates/strimzi/kafka-metrics.yml') | from_yaml }}"
+  when: _rke2_strimzi_deploy | bool
 
 - name: Deploy strimzi monitor customizations
   kubernetes.core.k8s:
@@ -42,6 +43,7 @@
     apply: true
     kubeconfig: "{{ rke2_config_path }}"
     resource_definition: "{{ lookup('ansible.builtin.template', 'templates/strimzi/monitors.yml') | from_yaml_all | list }}"
+  when: _rke2_strimzi_deploy | bool
 
 - name: Deploy zalando monitor customizations
   kubernetes.core.k8s:
