@@ -280,7 +280,6 @@
                 - _node_info is succeeded
                 - _node_status | length > 0
                 - _node_conditions | selectattr('type', 'equalto', 'Ready') | length > 0
-              delegate_to: localhost
 
             - name: Uncordon cluster node
               kubernetes.core.k8s_drain:
@@ -289,7 +288,6 @@
                 state: uncordon
               retries: "{{ _rke2_retry_num }}"
               delay: "{{ _rke2_retry_delay }}"
-              delegate_to: localhost
 
             - name: Wait for cluster node to be schedulable
               kubernetes.core.k8s_info:
@@ -307,35 +305,52 @@
               until:
                 - _node_spec | length > 0
                 - _node_cordoned | length == 0
-              delegate_to: localhost
 
             - name: Wait for pods to be created
               ansible.builtin.pause:
                 seconds: 60
 
-            - name: Wait for pods to be running
-              kubernetes.core.k8s_info:
-                kind: Pod
-                kubeconfig: "{{ _kubeconfig_path }}"
-              vars:
-                _hostname: "{{ inventory_hostname }}"
-                _pod_resources: "{{ k8s_pod_info.resources | default([]) | list }}"
-                _node_resources: "{{ _pod_resources | selectattr('spec.nodeName', 'defined') }}"
-                _node_filter: "{{ _node_resources | selectattr('spec.nodeName', 'equalto', _hostname) }}"
-                _pod_node: "{{ _node_filter | list }}"
-                _pod_status: "{{ _pod_node | map(attribute='status') | selectattr('phase', 'defined') }}"
-                _pod_running: "{{ _pod_status | selectattr('phase', 'equalto', 'Running') }}"
-                _pod_containers: "{{ _pod_running | map(attribute='conditions') | flatten }}"
-                _pod_failed: "{{ _pod_containers | selectattr('status', 'equalto', 'False') }}"
-                _pod_failed_reason: "{{ _pod_failed | selectattr('reason', 'defined') }}"
-                _pod_noreason: "{{ _pod_failed | rejectattr('reason', 'defined') }}"
-                _pod_notready: "{{ _pod_failed_reason | selectattr('reason', 'equalto', 'ContainersNotReady') }}"
-              register: k8s_pod_info
-              retries: "{{ _rke2_retry_num }}"
-              delay: "{{ _rke2_retry_delay }}"
-              until:
-                - _pod_resources | length > 0
-                - (_pod_noreason + _pod_notready) | length == 0
+            - name: Verify cluster node pod state
+              block:
+                - name: Wait for pods to be running
+                  kubernetes.core.k8s_info:
+                    kind: Pod
+                    kubeconfig: "{{ _kubeconfig_path }}"
+                  vars:
+                    _hostname: "{{ inventory_hostname }}"
+                    _pod_resources: "{{ k8s_pod_info.resources | default([]) | list }}"
+                    _node_resources: "{{ _pod_resources | selectattr('spec.nodeName', 'defined') }}"
+                    _node_filter: "{{ _node_resources | selectattr('spec.nodeName', 'equalto', _hostname) }}"
+                    _pod_node: "{{ _node_filter | list }}"
+                    _pod_status: "{{ _pod_node | map(attribute='status') | selectattr('phase', 'defined') }}"
+                    _pod_running: "{{ _pod_status | selectattr('phase', 'equalto', 'Running') }}"
+                    _pod_containers: "{{ _pod_running | map(attribute='conditions') | flatten }}"
+                    _pod_failed: "{{ _pod_containers | selectattr('status', 'equalto', 'False') }}"
+                    _pod_failed_reason: "{{ _pod_failed | selectattr('reason', 'defined') }}"
+                    _pod_noreason: "{{ _pod_failed | rejectattr('reason', 'defined') }}"
+                    _pod_notready: "{{ _pod_failed_reason | selectattr('reason', 'equalto', 'ContainersNotReady') }}"
+                  register: k8s_pod_info
+                  retries: "{{ _rke2_retry_num }}"
+                  delay: "{{ _rke2_retry_delay }}"
+                  until:
+                    - _pod_resources | length > 0
+                    - (_pod_noreason + _pod_notready) | length == 0
+
+              rescue:
+                - name: Debug failed pods
+                  ansible.builtin.debug:
+                    msg: "The following pods are in failed status [{{ pods_failed | map(attribute='metadata.name') | join(', ') }}]"
+                  vars:
+                    pods_status: "{{ k8s_pod_info.resources | selectattr('status', 'defined') }}"
+                    pods_phase: "{{ pods_status | selectattr('status.phase', 'defined') }}"
+                    pods_completed: "{{ pods_phase | rejectattr('status.phase', 'equalto', 'Running') }}"
+                    pods_failed: "{{ pods_completed | rejectattr('status.phase', 'equalto', 'Succeeded') }}"
+
+                - name: Ignore pod check failures when skip flag is set
+                  ansible.builtin.assert:
+                    that: _rke2_update_skip_pod_checks | bool
+                    success_msg: "_rke2_update_skip_pod_checks={{ _rke2_update_skip_pod_checks }} ... skipping pod check verification"
+                    fail_msg: "_rke2_update_skip_pod_checks={{ _rke2_update_skip_pod_checks }} ... aborting cluster update"
 
             - name: Wait for cluster api to be available
               ansible.builtin.wait_for:
