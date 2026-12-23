@@ -3,8 +3,10 @@
   ansible.builtin.set_fact:
     _policy_ingress_classes: "{{ _nginx_classes + _traefik_classes }}"
 
+# Allows the deployed classes of both controllers, so it's on while either
+# controller is (rke2's bundled one is disabled, every class comes from here)
 - name: Deploy ingress admission policies
   kubernetes.core.k8s:
-    state: "{{ rke2_traefik_controller_deploy | bool | ternary('present', 'absent') }}"
+    state: "{{ (_policy_ingress_classes | length > 0) | ternary('present', 'absent') }}"
     kubeconfig: "{{ rke2_config_path }}"
     resource_definition: "{{ lookup('ansible.builtin.template', 'templates/policies/ingress.yml') | from_yaml_all | list }}"

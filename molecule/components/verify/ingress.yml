@@ -1,0 +1,167 @@
+---
+# After side_effect/ingress.yml: nginx-private, nginx-public and
+# traefik-public are gone with everything they deployed, and so is the public
+# MetalLB pool they used; traefik-private, which shares Traefik's CRDs with
+# traefik-public, keeps serving.
+- name: Verify ingress controller removal
+  hosts: localhost
+  gather_facts: false
+  vars:
+    _kubeconfig: "{{ molecule_local_kubeconfig }}"
+    _dropped: ["nginx-private", "nginx-public", "traefik-public"]
+    _kept: "traefik-private"
+    # Chart resources outside the controller namespaces, by name
+    _dropped_cluster:
+      - api: networking.k8s.io/v1
+        kind: IngressClass
+        names: "{{ _dropped }}"
+      - api: admissionregistration.k8s.io/v1
+        kind: ValidatingWebhookConfiguration
+        names: ["nginx-private-ingress-nginx-admission", "nginx-public-ingress-nginx-admission"]
+      - api: rbac.authorization.k8s.io/v1
+        kind: ClusterRole
+        names: &cluster_rbac
+          - nginx-private-ingress-nginx
+          - nginx-private-ingress-nginx-admission
+          - nginx-public-ingress-nginx
+          - nginx-public-ingress-nginx-admission
+          - traefik-public-traefik-public
+      - api: rbac.authorization.k8s.io/v1
+        kind: ClusterRoleBinding
+        names: *cluster_rbac
+  tasks:
+    - name: Query argocd applications
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ _kubeconfig }}"
+        api_version: argoproj.io/v1alpha1
+        kind: Application
+        namespace: argocd
+      register: _app_query
+
+    - name: Verify dropped applications are gone
+      ansible.builtin.assert:
+        that: _left | length == 0
+        fail_msg: "Applications left behind: {{ _left | join(', ') }}"
+      vars:
+        _left: "{{ _app_query.resources | map(attribute='metadata.name') | intersect(_dropped) }}"
+
+    - name: Verify kept controller is healthy
+      ansible.builtin.assert:
+        that:
+          - _app | length == 1
+          - _app[0].status.health.status | default('') == 'Healthy'
+          - _app[0].metadata.finalizers | default([]) is contains('resources-finalizer.argocd.argoproj.io')
+        fail_msg: "{{ _kept }} application: {{ _app | map(attribute='status.health') | list }}"
+      vars:
+        _app: "{{ _app_query.resources | selectattr('metadata.name', 'equalto', _kept) | list }}"
+
+    - name: Query ingress namespaces
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ _kubeconfig }}"
+        kind: Namespace
+        name: "{{ item }}"
+      loop: ["nginx", "traefik-public", "{{ _kept }}"]
+      register: _namespace_query
+
+    - name: Verify dropped namespaces are gone
+      ansible.builtin.assert:
+        that:
+          - _left | length == 0
+          - _kept in _found
+        fail_msg: "Ingress namespaces found: {{ _found | join(', ') }}"
+      vars:
+        _found: "{{ _namespace_query.results | map(attribute='resources') | flatten | map(attribute='metadata.name') | list }}"
+        _left: "{{ _found | difference([_kept]) }}"
+
+    - name: Query dropped cluster resources
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ _kubeconfig }}"
+        api_version: "{{ item.0.api }}"
+        kind: "{{ item.0.kind }}"
+        name: "{{ item.1 }}"
+      loop: "{{ _dropped_cluster | subelements('names') }}"
+      loop_control:
+        label: "{{ item.0.kind }} {{ item.1 }}"
+      register: _cluster_query
+
+    - name: Verify dropped cluster resources are gone
+      ansible.builtin.assert:
+        that: _left | length == 0
+        fail_msg: "Cluster resources left behind: {{ _left | join(', ') }}"
+      vars:
+        _left: >-
+          {{ _cluster_query.results | selectattr('resources', 'truthy')
+             | map(attribute='item') | map('last') | list }}
+
+    # Deleting traefik-public must not take the CRDs, and every IngressRoute
+    # with them, from traefik-private
+    - name: Query traefik-private healthcheck route
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ _kubeconfig }}"
+        api_version: traefik.io/v1alpha1
+        kind: IngressRoute
+        namespace: "{{ _kept }}"
+        label_selectors:
+          - "traefik.io/class={{ _kept }}"
+      register: _route_query
+
+    - name: Verify traefik crds and resources survived
+      ansible.builtin.assert:
+        that:
+          - _route_query.api_found | default(true)
+          - _route_query.resources | length > 0
+        fail_msg: "traefik-private lost its IngressRoutes (api found: {{ _route_query.api_found | default('?') }})"
+
+    - name: Query cluster ingresses
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ _kubeconfig }}"
+        api_version: networking.k8s.io/v1
+        kind: Ingress
+      register: _ingress_query
+
+    - name: Verify ingresses moved to the kept class
+      ansible.builtin.assert:
+        that: _stray | length == 0
+        fail_msg: "Ingresses on removed classes: {{ _stray | join(', ') }}"
+      vars:
+        _stray: >-
+          {{ _ingress_query.resources | selectattr('spec.ingressClassName', 'defined')
+             | selectattr('spec.ingressClassName', 'in', _dropped)
+             | map(attribute='metadata.name') | list }}
+
+    - name: Query admission policies
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ _kubeconfig }}"
+        api_version: admissionregistration.k8s.io/v1
+        kind: ValidatingAdmissionPolicy
+        name: "{{ item }}"
+      loop: ["ingress-class-values", "traefik-instance-label-required"]
+      register: _policy_query
+
+    - name: Verify admission policies allow the kept class only
+      ansible.builtin.assert:
+        that:
+          - _policies | length == 2
+          - _expressions is search(_kept)
+          - _dropped | select('in', _expressions) | list | length == 0
+        fail_msg: "Admission policy expressions: {{ _expressions }}"
+      vars:
+        _policies: "{{ _policy_query.results | map(attribute='resources') | flatten }}"
+        _expressions: "{{ _policies | map(attribute='spec.validations') | flatten | map(attribute='expression') | join(' ') }}"
+
+    - name: Query metallb pools
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ _kubeconfig }}"
+        api_version: metallb.io/v1beta1
+        kind: IPAddressPool
+        namespace: metallb-system
+      register: _pool_query
+
+    - name: Verify public metallb pool is gone
+      ansible.builtin.assert:
+        that:
+          - "'metallb-public' not in _pools"
+          - "'metallb-private' in _pools"
+        fail_msg: "MetalLB pools: {{ _pools | join(', ') }}"
+      vars:
+        _pools: "{{ _pool_query.resources | map(attribute='metadata.name') | list }}"

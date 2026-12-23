@@ -1,6 +1,6 @@
 ---
 - name: Import cluster verification playbook
-  ansible.builtin.import_playbook: ../common/verify/cluster.yml
+  ansible.builtin.import_playbook: ../../common/verify/cluster.yml
 
 - name: Verify monitoring exclusion
   hosts: localhost

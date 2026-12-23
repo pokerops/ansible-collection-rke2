@@ -1,0 +1,79 @@
+---
+# Ingress controller removal, run after the scenario's first verify against
+# the fully deployed cluster (nginx-private, nginx-public, traefik-private,
+# traefik-public; argocd on nginx-public, longhorn on traefik-public).
+#
+# 1. Disabling nginx while argocd's ingress still uses nginx-public is
+#    refused before anything is removed, nginx-private included.
+# 2. Disabling nginx and emptying the public pool, with argocd and longhorn
+#    moved to traefik-private, removes nginx-private, nginx-public,
+#    traefik-public and the public MetalLB pool in a regular deploy run.
+#    verify/ingress.yml checks what's left.
+- name: Verify in-use ingress controllers are kept
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../../../playbooks/vars/main.yml
+  vars:
+    rke2_config_path: "{{ molecule_local_kubeconfig }}"
+    rke2_nginx_controller_deploy: false
+    # Fail fast: argocd's ingress isn't moving
+    rke2_retry_num: 1
+    rke2_retry_delay: 1
+    _nginx_apps: ["nginx-private", "nginx-public"]
+  tasks:
+    - name: Query nginx applications
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ rke2_config_path }}"
+        api_version: argoproj.io/v1alpha1
+        kind: Application
+        namespace: argocd
+        name: "{{ item }}"
+      loop: "{{ _nginx_apps }}"
+      register: _nginx_app_query
+
+    # A rerun after the removal below has nothing left to refuse
+    - name: Attempt nginx removal with argocd on nginx-public
+      when: _nginx_app_query.results | map(attribute='resources') | flatten | length == _nginx_apps | length
+      block:
+        - name: Include nginx tasks
+          ansible.builtin.include_role:
+            name: pokerops.rke2.components
+            tasks_from: ingress/nginx.yml
+
+        - name: Fail on unguarded removal
+          ansible.builtin.fail:
+            msg: nginx removal went ahead while argocd's ingress used nginx-public
+
+      rescue:
+        - name: Verify removal was refused for nginx-public
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_result.msg | default('') is search('Refusing to remove ingress class nginx-public')
+              - ansible_failed_result.msg | default('') is search('Ingress argocd/')
+            fail_msg: "Unexpected failure in {{ ansible_failed_task.name }}: {{ ansible_failed_result.msg | default('') }}"
+
+        - name: Query nginx applications after refusal
+          kubernetes.core.k8s_info:
+            kubeconfig: "{{ rke2_config_path }}"
+            api_version: argoproj.io/v1alpha1
+            kind: Application
+            namespace: argocd
+            name: "{{ item }}"
+          loop: "{{ _nginx_apps }}"
+          register: _nginx_app_kept
+
+        - name: Verify nginx applications were kept
+          ansible.builtin.assert:
+            that: _kept | length == _nginx_apps | length
+            fail_msg: "Refused removal still deleted applications: {{ _nginx_apps | difference(_kept) | join(', ') }}"
+          vars:
+            _kept: "{{ _nginx_app_kept.results | map(attribute='resources') | flatten | map(attribute='metadata.name') | list }}"
+
+- name: Remove nginx and public ingress controllers
+  ansible.builtin.import_playbook: ../../common/deploy.yml
+  vars:
+    rke2_nginx_controller_deploy: false
+    rke2_ippool_public: []
+    rke2_argocd_ingress_class: traefik-private
+    rke2_longhorn_ingress_class: traefik-private

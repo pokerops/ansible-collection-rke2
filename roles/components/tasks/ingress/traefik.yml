@@ -1,22 +1,32 @@
 ---
+# _traefik_classes lists the deployed classes only: the ingress class and
+# traefik.io/class admission policies allow those, and the others are
+# dropped below
 - name: Set global traefik facts
   ansible.builtin.set_fact:
     _traefik_class_private: "{{ _class_private }}"
     _traefik_class_public: "{{ _class_public }}"
     _traefik_classes: "{{ _class_list }}"
+    _traefik_classes_dropped: "{{ [_class_private, _class_public] | difference(_class_list) }}"
     _traefik_label_selector: "traefik.io/class"
     _traefik_label_values: "{{ _class_list }}"
-    _traefik_deploy_private: true
+    _traefik_deploy_private: "{{ _deploy_private | bool }}"
     _traefik_deploy_public: "{{ _deploy_public | bool }}"
   vars:
-    _deploy_public: "{{ rke2_ippool_public is defined and [rke2_ippool_public | default([])] | flatten | length > 0 }}"
+    _deploy_private: "{{ rke2_traefik_controller_deploy | bool }}"
+    _deploy_public: >-
+      {{ rke2_traefik_controller_deploy | bool
+         and rke2_ippool_public is defined
+         and [rke2_ippool_public | default([])] | flatten | length > 0 }}
     _class_private: traefik-private
     _class_public: traefik-public
-    _class_list: "{{ [_class_private] + (_deploy_public | bool | ternary([_class_public], [])) }}"
+    _class_list: >-
+      {{ (_deploy_private | bool | ternary([_class_private], []))
+         + (_deploy_public | bool | ternary([_class_public], [])) }}
 
 - name: Deploy traefik private controller
   kubernetes.core.k8s:
-    state: "{{ rke2_traefik_controller_deploy | bool | ternary('present', 'absent') }}"
+    state: present
     kubeconfig: "{{ rke2_config_path }}"
     resource_definition: "{{ _traefik_chart_application }}"
   vars:
@@ -60,7 +70,7 @@
 
 - name: Deploy traefik public controller
   kubernetes.core.k8s:
-    state: "{{ rke2_traefik_controller_deploy | bool | ternary('present', 'absent') }}"
+    state: present
     kubeconfig: "{{ rke2_config_path }}"
     resource_definition: "{{ _traefik_chart_application }}"
   vars:
@@ -109,8 +119,48 @@
                   externalTrafficPolicy: Local
   when: _traefik_deploy_public | bool
 
+- name: Verify dropped traefik controllers are unused
+  ansible.builtin.include_tasks: ingress/guard.yml
+  loop: "{{ _traefik_classes_dropped }}"
+  loop_control:
+    loop_var: _ingress_class
+  vars:
+    _ingress_crd_kinds: "{{ _kinds | map('community.general.dict_kv', 'kind') | map('combine', _kind_common) | list }}"
+    _kind_common:
+      api: traefik.io/v1alpha1
+      label: "{{ _traefik_label_selector }}"
+    _kinds:
+      - IngressRoute
+      - IngressRouteTCP
+      - IngressRouteUDP
+      - Middleware
+      - MiddlewareTCP
+      - ServersTransport
+      - ServersTransportTCP
+      - TLSOption
+      - TLSStore
+      - TraefikService
+
+- name: Drop traefik controllers
+  ansible.builtin.include_tasks: ingress/drop.yml
+  loop: "{{ _traefik_classes_dropped }}"
+  loop_control:
+    loop_var: _ingress_app
+
+- name: Remove dropped traefik namespaces
+  kubernetes.core.k8s:
+    kubeconfig: "{{ rke2_config_path }}"
+    api_version: v1
+    kind: Namespace
+    name: "{{ item }}"
+    state: absent
+    wait: true
+    wait_timeout: 300
+  loop: "{{ _traefik_classes_dropped }}"
+
+# Allowed traefik.io/class values shrink to the deployed classes
 - name: Deploy traefik admission policies
   kubernetes.core.k8s:
-    state: "{{ rke2_traefik_controller_deploy | bool | ternary('present', 'absent') }}"
+    state: "{{ (_traefik_classes | length > 0) | ternary('present', 'absent') }}"
     kubeconfig: "{{ rke2_config_path }}"
     resource_definition: "{{ lookup('ansible.builtin.template', 'templates/traefik/vap.yml') | from_yaml_all | list }}"

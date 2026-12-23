@@ -1,0 +1,65 @@
+---
+# Removes the public MetalLB pool once rke2_ippool_public no longer defines
+# it, unless addresses are still assigned from it or Services request it:
+# deleting it would leave those without an address. The public ingress
+# controllers' Services go with their namespaces before this runs, and the
+# pool's assigned counts can lag behind, so the check retries before failing.
+- name: Remove MetalLB public pool
+  vars:
+    _pool: metallb-public
+    _pool_status: "{{ ((_pool_query.resources | default([])) + [{}]) | first | community.general.json_query('status') or {} }}"
+    _pool_assigned: "{{ (_pool_status.assignedIPv4 | default(0) | int) + (_pool_status.assignedIPv6 | default(0) | int) }}"
+    # Allocated from it, or asking for it by either annotation
+    _query_users: >-
+      [?metadata.annotations."metallb.io/ip-allocated-from-pool"=='{{ _pool }}'
+        || metadata.annotations."metallb.io/address-pool"=='{{ _pool }}'
+        || metadata.annotations."metallb.universe.tf/address-pool"=='{{ _pool }}'
+      ].join('/', [metadata.namespace, metadata.name])
+    _pool_users: "{{ _service_query.resources | default([]) | community.general.json_query(_query_users) }}"
+  block:
+    - name: Query MetalLB public pool
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ rke2_config_path }}"
+        api_version: metallb.io/v1beta1
+        kind: IPAddressPool
+        namespace: metallb-system
+        name: "{{ _pool }}"
+      register: _pool_query
+      retries: "{{ _rke2_retry_num }}"
+      delay: "{{ _rke2_retry_delay }}"
+      until: _pool_query.resources is defined and _pool_assigned | int == 0
+      # Still assigned once retries run out: the assert below names the users
+      ignore_errors: true
+
+    - name: Verify MetalLB public pool query
+      ansible.builtin.assert:
+        that: _pool_query.resources is defined
+        fail_msg: "Could not query MetalLB pool {{ _pool }}: {{ _pool_query.msg | default('') }}"
+
+    - name: Drop MetalLB public pool
+      when: _pool_query.resources | default([]) | length > 0
+      block:
+        - name: Query MetalLB public pool users
+          kubernetes.core.k8s_info:
+            kubeconfig: "{{ rke2_config_path }}"
+            api_version: v1
+            kind: Service
+          register: _service_query
+
+        - name: Verify MetalLB public pool is unused
+          ansible.builtin.assert:
+            that:
+              - _pool_assigned | int == 0
+              - _pool_users | length == 0
+            fail_msg: >-
+              Refusing to remove MetalLB pool {{ _pool }}: {{ _pool_assigned }}
+              addresses assigned, Services using it: {{ _pool_users | join(', ') | default('none found', true) }}
+
+        - name: Delete MetalLB public pool
+          kubernetes.core.k8s:
+            kubeconfig: "{{ rke2_config_path }}"
+            api_version: metallb.io/v1beta1
+            kind: IPAddressPool
+            namespace: metallb-system
+            name: "{{ _pool }}"
+            state: absent
