@@ -1,6 +1,6 @@
 ---
 # Defaults
-rke2_defaults_version: v1.35.12+rke2r1
+rke2_defaults_version: v1.36.8+rke2r1
 rke2_defaults_api_url: "https://api.{{ rke2_cluster_name }}"
 # Docker Hub and ECR Public throttle anonymous pulls per source IP, so their
 # pulls go to Google's Docker Hub mirror first; containerd falls back to the
