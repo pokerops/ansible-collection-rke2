@@ -13,7 +13,7 @@ spec:
   source:
     chart: traefik
     repoURL: https://traefik.github.io/charts
-    targetRevision: "43.0.0"
+    targetRevision: "43.4.0"
     helm:
       valuesObject:
         ingressRoute:

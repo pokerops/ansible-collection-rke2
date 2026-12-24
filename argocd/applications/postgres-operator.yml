@@ -17,6 +17,7 @@ spec:
         enableJsonLogging: true
         configKubernetes:
           enable_pod_antiaffinity: false
+          kubernetes_use_configmaps: false
         # Spilo serves no Prometheus metrics of its own, so postgres pods are
         # invisible without an exporter beside them. Declared here rather than
         # per-cluster because the postgres-clusters PodMonitor selects every

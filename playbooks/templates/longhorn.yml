@@ -12,7 +12,7 @@ spec:
     chart: longhorn
     repoURL: https://charts.longhorn.io
     # Child clusters must be running v1.34 before updating to 1.13.0
-    targetRevision: "1.12.1"
+    targetRevision: "1.12.2"
     helm:
       valuesObject:
         preUpgradeChecker:
