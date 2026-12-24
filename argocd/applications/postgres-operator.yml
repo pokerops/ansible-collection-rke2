@@ -11,7 +11,7 @@ spec:
   source:
     chart: postgres-operator
     repoURL: https://opensource.zalando.com/postgres-operator/charts/postgres-operator
-    targetRevision: "1.15.1"
+    targetRevision: "2.0.3"
     helm:
       valuesObject:
         enableJsonLogging: true
@@ -28,7 +28,7 @@ spec:
         configGeneral:
           sidecars:
             - name: postgres-exporter
-              image: quay.io/prometheuscommunity/postgres-exporter:v0.20.1
+              image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1
               args:
                 - --log.format=json
               ports:
