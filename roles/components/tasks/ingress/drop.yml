@@ -1,0 +1,80 @@
+---
+# Removes ingress controller application _ingress_app and everything Argo CD
+# deployed for it, then _ingress_leftovers (what the chart creates outside
+# Argo CD's tracking). Applications created before their template carried
+# the resources finalizer don't have it, and deleting one without it orphans
+# the controller, its admission webhook and its IngressClass, so it's added
+# first. CRDs in the application are kept, as helm uninstall keeps them:
+# controllers of the same chart share them (traefik-private and
+# traefik-public both render Traefik's), and deleting one deletes every
+# resource of its kind cluster-wide.
+- name: Query ingress application - {{ _ingress_app }}
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ rke2_config_path }}"
+    api_version: argoproj.io/v1alpha1
+    kind: Application
+    namespace: argocd
+    name: "{{ _ingress_app }}"
+  register: _ingress_app_query
+
+- name: Remove ingress application - {{ _ingress_app }}
+  when: _ingress_app_query.resources | length > 0
+  vars:
+    _app: "{{ _ingress_app_query.resources | first }}"
+    _app_crds: >-
+      {{ _app.status.resources | default([])
+         | selectattr('kind', 'equalto', 'CustomResourceDefinition')
+         | map(attribute='name') | list }}
+    _finalizer: resources-finalizer.argocd.argoproj.io
+  block:
+    - name: Keep ingress application crds - {{ _ingress_app }}
+      kubernetes.core.k8s:
+        kubeconfig: "{{ rke2_config_path }}"
+        state: patched
+        merge_type: merge
+        definition:
+          apiVersion: apiextensions.k8s.io/v1
+          kind: CustomResourceDefinition
+          metadata:
+            name: "{{ item }}"
+            annotations:
+              argocd.argoproj.io/sync-options: Delete=false
+      loop: "{{ _app_crds }}"
+
+    # Finalizers can't be added once deletion has started
+    - name: Add ingress application finalizer - {{ _ingress_app }}
+      kubernetes.core.k8s:
+        kubeconfig: "{{ rke2_config_path }}"
+        state: patched
+        merge_type: merge
+        definition:
+          apiVersion: argoproj.io/v1alpha1
+          kind: Application
+          metadata:
+            name: "{{ _ingress_app }}"
+            namespace: argocd
+            finalizers: "{{ _app.metadata.finalizers | default([]) | union([_finalizer]) }}"
+      when: _app.metadata.deletionTimestamp is not defined
+
+    - name: Delete ingress application - {{ _ingress_app }}
+      kubernetes.core.k8s:
+        kubeconfig: "{{ rke2_config_path }}"
+        api_version: argoproj.io/v1alpha1
+        kind: Application
+        namespace: argocd
+        name: "{{ _ingress_app }}"
+        state: absent
+        wait: true
+        wait_timeout: 600
+
+- name: Remove ingress untracked resources - {{ _ingress_app }}
+  kubernetes.core.k8s:
+    kubeconfig: "{{ rke2_config_path }}"
+    api_version: "{{ item.api }}"
+    kind: "{{ item.kind }}"
+    namespace: "{{ item.namespace | default(omit) }}"
+    name: "{{ item.name }}"
+    state: absent
+  loop: "{{ _ingress_leftovers | default([]) }}"
+  loop_control:
+    label: "{{ item.kind }} {{ item.name }}"

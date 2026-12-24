@@ -1,0 +1,54 @@
+---
+- name: Verify ingress class is unused - {{ _ingress_class }}
+  vars:
+    _query_named: >-
+      [?spec.ingressClassName=='{{ _ingress_class }}'
+        || metadata.annotations."kubernetes.io/ingress.class"=='{{ _ingress_class }}'].join('/', [metadata.namespace, metadata.name])
+    _ingress_users: "{{ _ingress_query.resources | default([]) | community.general.json_query(_query_named) }}"
+    # [query result, resource] pairs; Argo CD 3 tracks by annotation, older
+    # setups by label
+    _query_crd: >-
+      [?!starts_with([1].metadata.annotations."argocd.argoproj.io/tracking-id" || '', '{{ _ingress_class }}:')
+        && [1].metadata.labels."app.kubernetes.io/instance" != '{{ _ingress_class }}'
+      ].join('', [[0].item.kind, ' ', [1].metadata.namespace, '/', [1].metadata.name])
+    # subelements yields tuples, which JMESPath can't index
+    _crd_resources: >-
+      {{ _ingress_crd_query.results | default([])
+         | subelements('resources', skip_missing=True) | map('list') | list }}
+    _crd_users: "{{ _crd_resources | community.general.json_query(_query_crd) }}"
+  block:
+    - name: Query ingresses using class - {{ _ingress_class }}
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ rke2_config_path }}"
+        api_version: networking.k8s.io/v1
+        kind: Ingress
+      register: _ingress_query
+      retries: "{{ _rke2_retry_num }}"
+      delay: "{{ _rke2_retry_delay }}"
+      until: _ingress_query.resources is defined and _ingress_users | length == 0
+      # Still in use once retries run out: the assert below names the users
+      ignore_errors: true
+
+    - name: Query ingress controller resources - {{ _ingress_class }}
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ rke2_config_path }}"
+        api_version: "{{ item.api }}"
+        kind: "{{ item.kind }}"
+        label_selectors:
+          - "{{ item.label }}={{ _ingress_class }}"
+      loop: "{{ _ingress_crd_kinds | default([]) }}"
+      loop_control:
+        label: "{{ item.kind }}"
+      register: _ingress_crd_query
+
+    - name: Assert ingress class is unused - {{ _ingress_class }}
+      ansible.builtin.assert:
+        that:
+          - _ingress_query.resources is defined
+          - _users | length == 0
+        fail_msg: >-
+          Refusing to remove ingress class {{ _ingress_class }}, still used by
+          {{ _users | join(', ') }}. Move them to a deployed class first.
+          {{ _ingress_query.msg | default('') }}
+      vars:
+        _users: "{{ (_ingress_users | map('regex_replace', '^', 'Ingress ') | list) + _crd_users }}"

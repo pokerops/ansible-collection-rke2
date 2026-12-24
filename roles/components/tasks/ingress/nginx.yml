@@ -1,0 +1,132 @@
+---
+# _nginx_classes lists the deployed classes only: the ingress class
+# admission policy allows those, and the others are dropped below
+- name: Set global nginx facts
+  ansible.builtin.set_fact:
+    _nginx_namespace: nginx
+    _nginx_class_private: "{{ _class_private }}"
+    _nginx_class_public: "{{ _class_public }}"
+    _nginx_classes: "{{ _class_list }}"
+    _nginx_classes_dropped: "{{ [_class_private, _class_public] | difference(_class_list) }}"
+    _nginx_deploy_private: "{{ _deploy_private | bool }}"
+    _nginx_deploy_public: "{{ _deploy_public | bool }}"
+  vars:
+    _deploy_private: "{{ rke2_nginx_controller_deploy | bool }}"
+    _deploy_public: >-
+      {{ rke2_nginx_controller_deploy | bool
+         and rke2_ippool_public is defined
+         and [rke2_ippool_public | default([])] | flatten | length > 0 }}
+    _class_private: nginx-private
+    _class_public: nginx-public
+    _class_list: >-
+      {{ (_deploy_private | bool | ternary([_class_private], []))
+         + (_deploy_public | bool | ternary([_class_public], [])) }}
+
+- name: Deploy nginx controllers
+  block:
+    - name: Deploy nginx private controller
+      kubernetes.core.k8s:
+        state: present
+        kubeconfig: "{{ rke2_config_path }}"
+        resource_definition: "{{ _nginx_chart_application }}"
+      vars:
+        _nginx_chart_application: "{{ _nginx_chart_manifest | combine(_nginx_chart_overrides, recursive=True) }}"
+        _nginx_chart_class: "{{ _nginx_class_private }}"
+        _nginx_chart_manifest: "{{ lookup('ansible.builtin.template', 'templates/nginx.yml') | from_yaml }}"
+        _nginx_chart_overrides:
+          metadata:
+            name: "{{ _nginx_chart_class }}"
+          spec:
+            source:
+              helm:
+                valuesObject:
+                  controller:
+                    kind: DaemonSet
+                    metrics:
+                      enabled: true
+                      serviceMonitor:
+                        enabled: "{{ _rke2_metrics_deploy | bool }}"
+                    config:
+                      annotations-risk-level: "Critical"
+                    allowSnippetAnnotations: true
+                    ingressClass: "{{ _nginx_chart_class }}"
+                    ingressClassResource:
+                      default: "{{ not (rke2_traefik_controller_deploy | bool) }}"
+                      name: "{{ _nginx_chart_class }}"
+                      controllerValue: "k8s.io/{{ _nginx_chart_class }}"
+                      annotations:
+                        cert-manager.io/cluster-issuer: "{{ rke2_certmanager_issuer_name }}"
+                    service:
+                      externalTrafficPolicy: Local
+                      annotations:
+                        metallb.universe.tf/address-pool: "metallb-private"
+      when: _nginx_deploy_private | bool
+
+    - name: Deploy nginx public controller
+      kubernetes.core.k8s:
+        state: present
+        kubeconfig: "{{ rke2_config_path }}"
+        resource_definition: "{{ _nginx_chart_application }}"
+      vars:
+        _nginx_chart_application: "{{ _nginx_chart_manifest | combine(_nginx_chart_overrides, recursive=True) }}"
+        _nginx_chart_class: "{{ _nginx_class_public }}"
+        _nginx_chart_manifest: "{{ lookup('ansible.builtin.template', 'templates/nginx.yml') | from_yaml }}"
+        _nginx_chart_overrides:
+          metadata:
+            name: "{{ _nginx_chart_class }}"
+          spec:
+            source:
+              helm:
+                valuesObject:
+                  controller:
+                    kind: DaemonSet
+                    metrics:
+                      enabled: true
+                      serviceMonitor:
+                        enabled: "{{ _rke2_metrics_deploy | bool }}"
+                    config:
+                      annotations-risk-level: "Critical"
+                    allowSnippetAnnotations: true
+                    ingressClass: "{{ _nginx_chart_class }}"
+                    ingressClassResource:
+                      default: false
+                      name: "{{ _nginx_chart_class }}"
+                      controllerValue: "k8s.io/{{ _nginx_chart_class }}"
+                      annotations:
+                        cert-manager.io/cluster-issuer: "{{ rke2_certmanager_issuer_name }}"
+                    service:
+                      externalTrafficPolicy: Local
+                      annotations:
+                        metallb.universe.tf/address-pool: "metallb-public"
+      when: _nginx_deploy_public | bool
+
+- name: Verify dropped nginx controllers are unused
+  ansible.builtin.include_tasks: ingress/guard.yml
+  loop: "{{ _nginx_classes_dropped }}"
+  loop_control:
+    loop_var: _ingress_class
+
+- name: Drop nginx controllers
+  ansible.builtin.include_tasks: ingress/drop.yml
+  loop: "{{ _nginx_classes_dropped }}"
+  loop_control:
+    loop_var: _ingress_app
+  vars:
+    # Created by the chart's admission hook job, which Argo CD doesn't track
+    _ingress_leftovers:
+      - api: v1
+        kind: Secret
+        namespace: "{{ _nginx_namespace }}"
+        name: "{{ _ingress_app }}-ingress-nginx-admission"
+
+# Both controllers share the namespace, which Argo CD creates and never removes
+- name: Remove nginx namespace
+  kubernetes.core.k8s:
+    kubeconfig: "{{ rke2_config_path }}"
+    api_version: v1
+    kind: Namespace
+    name: "{{ _nginx_namespace }}"
+    state: absent
+    wait: true
+    wait_timeout: 300
+  when: _nginx_classes | length == 0

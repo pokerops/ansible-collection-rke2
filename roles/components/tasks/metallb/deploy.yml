@@ -29,6 +29,13 @@
     fail_msg: "rke2_ippool_private must be defined"
   run_once: true
 
+# Same test as the public ingress controllers': undefined or empty means no
+# public pool. One left from an earlier run is removed by metallb/drop.yml,
+# once the controllers using it are gone
+- name: Set MetalLB pool facts
+  ansible.builtin.set_fact:
+    _metallb_pool_public: "{{ rke2_ippool_public is defined and [rke2_ippool_public] | flatten | length > 0 }}"
+
 - name: Wait for ipaddresspool crd
   kubernetes.core.k8s_info:
     kubeconfig: "{{ rke2_config_path }}"
@@ -70,7 +77,7 @@
         addresses: "{{ [rke2_ippool_public] | flatten }}"
   retries: "{{ _rke2_retry_num }}"
   delay: "{{ _rke2_retry_delay }}"
-  when: rke2_ippool_public is defined
+  when: _metallb_pool_public | bool
 
 - name: Configure MetalLB L2 advertisements
   when: rke2_metallb_mode == "l2"

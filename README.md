@@ -290,6 +290,26 @@ rke2_argocd_apps_directory_exclude: "strimzi.yml"
 
 Excluding an app on a cluster that already runs it makes Argo CD prune it.
 
+## Ingress controller removal
+
+Each ingress controller is its own Argo CD application, named after its
+class: `nginx-private`, `nginx-public`, `traefik-private` and
+`traefik-public`. Setting `rke2_nginx_controller_deploy` or
+`rke2_traefik_controller_deploy` to false removes that controller's
+classes, and leaving `rke2_ippool_public` undefined or empty removes both
+public ones, then the `metallb-public` address pool, once no Service has
+an address from it or asks for it. A removed controller's application is
+deleted with everything it deployed, and so is its namespace (`nginx` once
+both nginx classes are gone). The ingress class admission policies then
+allow only the classes still deployed, and are removed with the last one.
+
+A class is only removed when nothing uses it. Ingresses naming it, and
+Traefik resources labelled `traefik.io/class` with it, stop the run before
+anything is deleted, so move them first (`rke2_argocd_ingress_class` and
+`rke2_longhorn_ingress_class` among them). Traefik's CRDs stay, as with
+`helm uninstall`: both Traefik controllers use them, and deleting a CRD
+deletes every resource of its kind.
+
 ## Store volumes
 
 The local VictoriaLogs and VictoriaMetrics stores each keep their data on one

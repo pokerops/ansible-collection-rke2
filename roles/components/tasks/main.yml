@@ -22,16 +22,20 @@
   when: _rke2_metrics_deploy | bool
 
 - name: Include metallb tasks
-  ansible.builtin.include_tasks: metallb.yml
+  ansible.builtin.include_tasks: metallb/deploy.yml
 
 - name: Include longhorn tasks
   ansible.builtin.include_tasks: longhorn.yml
 
 - name: Include nginx tasks
-  ansible.builtin.include_tasks: nginx.yml
+  ansible.builtin.include_tasks: ingress/nginx.yml
 
 - name: Include traefik tasks
-  ansible.builtin.include_tasks: traefik.yml
+  ansible.builtin.include_tasks: ingress/traefik.yml
+
+- name: Include metallb public pool removal tasks
+  ansible.builtin.include_tasks: metallb/drop.yml
+  when: not (_metallb_pool_public | bool)
 
 - name: Include mariadb tasks
   ansible.builtin.include_tasks: mariadb.yml

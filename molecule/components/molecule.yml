@@ -39,7 +39,7 @@ provisioner:
     converge: ../common/install.yml
     side_effect: ../common/deploy.yml
     destroy: ../common/destroy.yml
-    verify: ./verify.yml
+    verify: ./verify/main.yml
   config_options:
     defaults:
       callbacks_enabled: ansible.posix.profile_tasks
@@ -67,3 +67,5 @@ scenario:
     - converge
     - side_effect
     - verify
+    - side_effect side_effect/ingress.yml
+    - verify verify/ingress.yml
