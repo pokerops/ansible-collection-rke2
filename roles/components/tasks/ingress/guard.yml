@@ -11,7 +11,10 @@
       [?!starts_with([1].metadata.annotations."argocd.argoproj.io/tracking-id" || '', '{{ _ingress_class }}:')
         && [1].metadata.labels."app.kubernetes.io/instance" != '{{ _ingress_class }}'
       ].join('', [[0].item.kind, ' ', [1].metadata.namespace, '/', [1].metadata.name])
-    _crd_resources: "{{ _ingress_crd_query.results | default([]) | subelements('resources', skip_missing=True) }}"
+    # subelements yields tuples, which JMESPath can't index
+    _crd_resources: >-
+      {{ _ingress_crd_query.results | default([])
+         | subelements('resources', skip_missing=True) | map('list') | list }}
     _crd_users: "{{ _crd_resources | community.general.json_query(_query_crd) }}"
   block:
     - name: Query ingresses using class - {{ _ingress_class }}
