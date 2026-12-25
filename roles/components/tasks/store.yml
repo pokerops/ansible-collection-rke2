@@ -14,11 +14,10 @@
 # volume; the claim label keeps the claim and its data out of every backup,
 # snapshots included, and restores leave it to the StatefulSet to recreate.
 #
-# The API server won't update volumeClaimTemplates in place (up to
-# Kubernetes 1.33), so Argo CD can't sync a new size or label into the
-# StatefulSet. When the template differs from the wanted one, the claim is
-# changed here and the StatefulSet deleted with its pod orphaned (still
-# serving) for Argo CD to recreate from the new values. A claim can't shrink,
+# The API server won't update volumeClaimTemplates in place, so Argo CD
+# can't sync a new size or label into the StatefulSet. When the template
+# differs from the wanted one, the claim is changed here and the StatefulSet
+# deleted with its pod orphaned (still serving) for Argo CD to recreate. A claim can't shrink,
 # so a smaller size keeps the claim's. Templates only stamp new claims, so the
 # existing claim's label is reconciled here too.
 - name: Set volume facts - {{ _store_name }}

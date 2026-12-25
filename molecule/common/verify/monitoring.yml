@@ -122,13 +122,9 @@
           logs for connection errors.
         success_msg: "Ingestor received {{ _received_logs.stdout.split() | first }} log lines"
 
-    # kube-system always has running pods (coredns, etc.) in every scenario, so
-    # this is a reliable, cheap proof that collection is not limited to the
-    # pipeline's own namespace. A VectorPipeline (namespaced) is restricted by
-    # the operator to its own namespace by default; only ClusterVectorPipeline
-    # collects cluster-wide. Matches the exact JSON field, not a bare
-    # substring, so an incidental mention elsewhere (e.g. kube-state-metrics
-    # logging a watched resource's namespace) can't produce a false pass.
+    # Proves collection isn't limited to the pipeline's own namespace, as a
+    # namespaced VectorPipeline's would be. Matches the exact JSON field, so
+    # a mere mention of kube-system in a message can't pass it.
     - name: Wait for a non-monitoring namespace's logs to reach the ingestor
       ansible.builtin.command:
         cmd: >-
@@ -185,14 +181,9 @@
           All {{ _normalized_logs.stdout_lines[0] }} recent log events carry
           the common fields
 
-    # Node logs that never pass through a pod: the kubelet's file and
-    # rke2's own journal unit, from every node - control plane included,
-    # which the agent only reaches by tolerating its taint. Read from the
-    # ingestor's node-units file (one line per node and unit ever seen),
-    # not logs.log: rke2-agent logs at boot and then goes quiet, and
-    # logs.log only keeps recent history. Prints one "node unit" pair per
-    # line; the unit field is set only on node events, so pod logs can't
-    # produce a false pass.
+    # The kubelet's file and rke2's journal unit from every node. Read from
+    # the ingestor's node-units file, not logs.log: rke2-agent goes quiet
+    # after boot and logs.log keeps only recent history.
     - name: Wait for node logs from every node to reach the ingestor
       vars:
         _node_count: "{{ query('ansible.builtin.inventory_hostnames', 'rke2_server:rke2_agent') | length }}"
@@ -234,17 +225,8 @@
         success_msg: >-
           kubelet and rke2 logs arrive from all {{ _node_count }} nodes
 
-    # _received (above) is a stale snapshot by the time this runs - several
-    # tasks and real wall-clock time earlier - and metrics.log only ever
-    # grows (continuous scraping). Comparing a stale total against a fresh
-    # labelled-count recheck is racy by construction, not by bad luck -
-    # confirmed live, repeatedly, labelled exceeding that stale total by a
-    # margin tracking how much time had passed. Even two SEPARATE reads of
-    # the file back-to-back in the same shell invocation (wc -l; grep -c)
-    # still raced - confirmed live a second time, same symptom, smaller but
-    # still nonzero gap - this ingestor receives bursts faster than two
-    # sequential syscalls apart can outrun. A single awk pass counting both
-    # over the exact same read of the file is what actually closes this.
+    # The file grows while it's read, so both counts come from one awk pass:
+    # separate reads (even back to back) race with the ingestor.
     # Lines not starting with "{" are skipped: the ingestor's trim cuts the
     # file block-aligned, so its first line can be a partial event.
     - name: Query received events

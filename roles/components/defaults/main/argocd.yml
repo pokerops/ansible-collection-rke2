@@ -43,7 +43,7 @@ rke2_argocd_values:
   notifications: "{{ rke2_argocd_values_notifications | default({}) }}"
   global:
     # JSON for server, controller, repo-server, applicationset, notifications
-    # and dex (chart 10.10.5); redis has no JSON option and logs text
+    # and dex; redis has no JSON option and logs text
     logging:
       format: json
     env:

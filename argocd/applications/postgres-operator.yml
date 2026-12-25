@@ -17,7 +17,6 @@ spec:
         enableJsonLogging: true
         configKubernetes:
           enable_pod_antiaffinity: false
-          kubernetes_use_configmaps: false
         # Spilo serves no Prometheus metrics of its own, so postgres pods are
         # invisible without an exporter beside them. Declared here rather than
         # per-cluster because the postgres-clusters PodMonitor selects every
@@ -26,6 +25,10 @@ spec:
         # under OperatorConfiguration.configuration, which is where the CRD
         # defines the global sidecars array.
         configGeneral:
+          # Patroni keeps leader state in Endpoints, as before 2.0, whose
+          # default is ConfigMaps. A top-level setting: under configKubernetes
+          # the CRD prunes it and the application never syncs.
+          kubernetes_use_configmaps: false
           sidecars:
             - name: postgres-exporter
               image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1
@@ -63,9 +66,6 @@ spec:
     automated:
       prune: true
       selfHeal: true
-    # Argo's built-in retry for automated syncs (5 attempts, about 2.5m)
-    # gives up on a repo-server restart, and an automated sync never
-    # retries a failed revision.
     retry:
       limit: 10
       backoff:
