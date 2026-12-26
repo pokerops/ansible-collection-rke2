@@ -16,6 +16,8 @@ spec:
       valuesObject:
         webhook:
           enabled: false
+        rbac:
+          clusterWide: true #  Reconcile Seaweed clusters in any namespace
   destination:
     server: https://kubernetes.default.svc
     namespace: seaweedfs-operator
