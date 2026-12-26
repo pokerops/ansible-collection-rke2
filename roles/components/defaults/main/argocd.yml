@@ -5,7 +5,7 @@ rke2_argocd_chart:
   name: "argo-cd"
   namespace: "argocd"
   repo: "https://argoproj.github.io/argo-helm"
-  release: "10.20.0"
+  release: "10.20.14"
 rke2_argocd_redis_ha_enabled: true
 rke2_argocd_controller_replicas: 2
 rke2_argocd_server_replicas: 2
@@ -43,7 +43,7 @@ rke2_argocd_values:
   notifications: "{{ rke2_argocd_values_notifications | default({}) }}"
   global:
     # JSON for server, controller, repo-server, applicationset, notifications
-    # and dex (chart 10.10.5); redis has no JSON option and logs text
+    # and dex; redis has no JSON option and logs text
     logging:
       format: json
     env:
@@ -65,7 +65,7 @@ rke2_argocd_apps_chart:
   namespace: "argocd"
   repo: "https://argoproj.github.io/argo-helm"
   release: "2.0.10"
-rke2_argocd_apps_pokerops_revision: 0.12.12
+rke2_argocd_apps_pokerops_revision: 0.12.13
 rke2_argocd_apps_values_extra: {}
 rke2_argocd_apps_directory_include: "{*.yml,*.yaml}"
 rke2_argocd_apps_directory_exclude: ""

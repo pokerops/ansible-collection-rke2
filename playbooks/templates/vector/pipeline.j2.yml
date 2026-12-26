@@ -1,10 +1,8 @@
 #jinja2: lstrip_blocks: True
 ---
 apiVersion: observability.kaasops.io/v1alpha1
-# A namespaced VectorPipeline is restricted by the operator to sources in its
-# own namespace (extra_namespace_label_selector, injected automatically) -
-# logs would never leave rke2_metrics_scraper_namespace. ClusterVectorPipeline
-# carries no such restriction, which is what cluster-wide log shipping needs.
+# Cluster-scoped: the operator limits a namespaced VectorPipeline to its own
+# namespace's logs
 kind: ClusterVectorPipeline
 metadata:
   name: logging
@@ -77,17 +75,10 @@ spec:
       threshold: {{ rke2_logging_throttle_threshold | int }}
       window_secs: {{ rke2_logging_throttle_window_secs | int }}
     {% endif %}
-    # A pod's multi-line events (Java, .NET and Python stack traces, Caused
-    # by: chains) arrive one line per event; kubernetes_logs has no multiline
-    # option, so lines are merged here, per container log file. A blank
-    # line, or one that starts with whitespace, "Caused by: ", Python's
-    # traceback header and chaining notes, an exception name (dotted, or a
-    # bare Python builtin like "KeyError: ") or Postgres's follow-ups
-    # ("DETAIL:  ", "HINT:  ") joins the event before it; anything else
-    # starts a new one. Each event waits for its container's next line or 1s
-    # of quiet, and max_events caps a container that only ever prints
-    # indented lines (above Kafka's ~300-line "KafkaConfig values:" dump,
-    # which a lower cap split into an unparsed tail).
+    # kubernetes_logs has no multiline option, so continuation lines (stack
+    # traces, Postgres's DETAIL/HINT, blank lines) are folded into the event
+    # before them here, per container log file. max_events sits above
+    # Kafka's ~300-line "KafkaConfig values:" dump.
     k8s_logs_merged:
       type: reduce
       inputs: [{{ 'k8s_logs_throttled' if (rke2_logging_throttle_threshold | int) > 0 else 'k8s_logs_filtered' }}]
@@ -120,14 +111,9 @@ spec:
           name, err = parse_regex(string(.file) ?? "", r'(?P<name>[^/]+?)(\.log)?$')
           .unit = if err == null { string(name.name) ?? "unknown" } else { "unknown" }
         }
-    # Normalizes every event to the project's common log fields (CLAUDE.md,
-    # "Logging invariant"): node, log_format (json, klog, logfmt or text),
-    # level (trace, debug, info, warn, error, fatal or unknown), msg (the
-    # line's own message, else the raw line) and log (every parsed field,
-    # kept under its own key so a component's ts/time/level can never
-    # clobber Vector's own fields). .message stays the untouched raw line,
-    # and .timestamp stays the source's (container runtime write, journal
-    # entry, or file read) time.
+    # Sets the common log fields of CLAUDE.md's logging invariant. Parsed
+    # fields go under .log so a component's own ts/level can't clobber
+    # Vector's; .message stays the raw line.
     logs_normalized:
       type: remap
       inputs: [k8s_logs_merged, node_logs_labeled]
@@ -183,22 +169,12 @@ spec:
             .log_format = "logfmt"
           }
         }
-        # Leveled plain text from components that can't be switched to JSON
-        # (or not yet - TODO.md): log_format stays "text", but level and msg
-        # come from the line. zap's console encoder first (time, level,
-        # logger, msg and an optional JSON object, tab-separated - e.g.
-        # seaweedfs-operator), then a level token after a leading timestamp
-        # (Vector's text format, log4j patterns like strimzi's), Serilog's
-        # "time [LVL] (Source) msg" (reflector), redis's "pid:role time sym
-        # msg", FRR's "time DAEMON: [ID] msg", nginx's "time [level] pid#tid:
-        # msg", MariaDB's "time [Note] msg",
-        # Python's "time - logger - LEVEL - msg", Postgres's "LEVEL:  msg"
-        # (bare from psql, or after the server's log_line_prefix), pgqd's
-        # "time TZ [pid] LEVEL msg", the Prometheus JMX exporter agent's
-        # "time | thread | LEVEL | logger | msg", Longhorn's iSCSI frontend
-        # "[time] Info: msg", HTTP access lines (common/combined log format),
-        # coredns's and haproxy's "[LEVEL] msg", and the kubelet's startup
-        # flag deprecation notices.
+        # Leveled plain text from components that can't log JSON: log_format
+        # stays "text", but level and msg come from the line. Tried in order:
+        # zap console (seaweedfs-operator), a level after a timestamp (Vector,
+        # log4j), Serilog (reflector), redis, FRR, nginx, MariaDB, Python,
+        # Postgres, pgqd, the JMX exporter, Longhorn's iSCSI frontend, HTTP
+        # access lines, "[LEVEL] msg" (coredns, haproxy), kubelet flag notices.
         if .log_format == "text" {
           parsed, err = parse_regex(line, r'^(?P<time>\d{4}-\d{2}-\d{2}T\S+)\t(?P<level>[A-Z]+)\t(?P<logger>[^\t]*)\t(?P<msg>[^\t]*)\t?(?P<extra>.*)$')
           if err == null {
@@ -371,8 +347,7 @@ spec:
           match(line, r'^(Syntax error spotted|Failed to fully apply configuration file)') {
           .level = "error"
         }
-        # CoreDNS prints its startup banner without a level (CoreDNS 1.14.1's
-        # coremain and dnsserver): the version, "os/arch, go version, commit",
+        # CoreDNS prints its startup banner without a level: the version, "os/arch, go version, commit",
         # automaxprocs' "maxprocs: ..." and each server's listen address
         # ("[proto]zone:port[ on ip]"), plus a warning for a zone that breaks
         # RFC 1035 syntax.
@@ -447,7 +422,8 @@ spec:
       inputs: [logs_normalized]
       address: "{{ rke2_logging_endpoint if '://' in rke2_logging_endpoint else 'http://' ~ rke2_logging_endpoint }}"
       version: "2"
-      healthcheck: false # remote sink may not be up when pipeline is first applied
+      healthcheck:
+        enabled: false  # remote sink may not be up when pipeline is first applied
       buffer:
         type: disk
         max_size: {{ rke2_logging_buffer_size }}

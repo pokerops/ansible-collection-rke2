@@ -11,7 +11,7 @@ spec:
   source:
     chart: postgres-operator
     repoURL: https://opensource.zalando.com/postgres-operator/charts/postgres-operator
-    targetRevision: "1.15.1"
+    targetRevision: "2.0.3"
     helm:
       valuesObject:
         enableJsonLogging: true
@@ -25,9 +25,13 @@ spec:
         # under OperatorConfiguration.configuration, which is where the CRD
         # defines the global sidecars array.
         configGeneral:
+          # Patroni keeps leader state in Endpoints, as before 2.0, whose
+          # default is ConfigMaps. A top-level setting: under configKubernetes
+          # the CRD prunes it and the application never syncs.
+          kubernetes_use_configmaps: false
           sidecars:
             - name: postgres-exporter
-              image: quay.io/prometheuscommunity/postgres-exporter:v0.20.1
+              image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1
               args:
                 - --log.format=json
               ports:
@@ -62,9 +66,6 @@ spec:
     automated:
       prune: true
       selfHeal: true
-    # Argo's built-in retry for automated syncs (5 attempts, about 2.5m)
-    # gives up on a repo-server restart, and an automated sync never
-    # retries a failed revision.
     retry:
       limit: 10
       backoff:

@@ -11,7 +11,7 @@ spec:
   source:
     chart: velero
     repoURL: https://vmware-tanzu.github.io/helm-charts
-    targetRevision: "12.2.5"
+    targetRevision: "12.2.6"
     helm:
       valuesObject:
         deployNodeAgent: true
@@ -45,9 +45,6 @@ spec:
     automated:
       prune: true
       selfHeal: true
-    # Argo's built-in retry for automated syncs (5 attempts, about 2.5m)
-    # gives up on a repo-server restart, and an automated sync never
-    # retries a failed revision.
     retry:
       limit: 10
       backoff:

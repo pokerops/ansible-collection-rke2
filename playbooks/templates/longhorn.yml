@@ -12,7 +12,7 @@ spec:
     chart: longhorn
     repoURL: https://charts.longhorn.io
     # Child clusters must be running v1.34 before updating to 1.13.0
-    targetRevision: "1.12.1"
+    targetRevision: "1.12.2"
     helm:
       valuesObject:
         preUpgradeChecker:
@@ -43,9 +43,6 @@ spec:
     automated:
       prune: true
       selfHeal: true
-    # Argo's built-in retry for automated syncs (5 attempts, about 2.5m)
-    # gives up on a repo-server restart, and an automated sync never
-    # retries a failed revision.
     retry:
       limit: 10
       backoff:
