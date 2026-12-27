@@ -531,7 +531,7 @@
                  | list }}
 
         - name: Debug the test ingestor
-          ansible.builtin.include_tasks: ../common/verify/tasks/ingestor.yml
+          ansible.builtin.include_tasks: ../../common/verify/tasks/ingestor.yml
 
         - name: Terminate playbook
           ansible.builtin.fail:
@@ -1704,4 +1704,4 @@
             _strimzi_control_nodes: "{{ strimzi_pods.resources | map(attribute='spec.nodeName') | unique | intersect(groups['rke2_server']) }}"
 
 - name: Verify log parsing in the local store
-  ansible.builtin.import_playbook: ../common/verify/logging.yml
+  ansible.builtin.import_playbook: ../../common/verify/logging.yml

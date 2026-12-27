@@ -79,6 +79,9 @@
               - group: "*"
                 kind: "*"
 
+    - name: Include argocd app crd tasks
+      ansible.builtin.include_tasks: crds.yml
+
     - name: Deploy argocd apps chart
       kubernetes.core.k8s:
         state: present

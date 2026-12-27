@@ -1,0 +1,33 @@
+---
+- name: Verify argocd app removal
+  ansible.builtin.import_playbook: ../../common/verify/apps.yml
+  vars:
+    molecule_apps_crds_kept: ["sealed-secrets"]
+    molecule_apps_orphaned: ["strimzi-kafka-operator"]
+
+- name: Verify custom resources of removed apps
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Query custom resources
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ molecule_local_kubeconfig }}"
+        api_version: "{{ item.api_version }}"
+        kind: "{{ item.kind }}"
+        namespace: molecule-apps
+        name: molecule
+      loop:
+        - api_version: kafka.strimzi.io/v1beta2
+          kind: KafkaTopic
+        - api_version: bitnami.com/v1alpha1
+          kind: SealedSecret
+      loop_control:
+        label: "{{ item.kind }}"
+      register: _cr_query
+
+    - name: Verify custom resources were kept
+      ansible.builtin.assert:
+        that: _lost | length == 0
+        fail_msg: "Custom resources deleted with their app: {{ _lost }}"
+      vars:
+        _lost: "{{ _cr_query.results | rejectattr('resources') | map(attribute='item.kind') | list }}"

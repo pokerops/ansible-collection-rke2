@@ -1,0 +1,134 @@
+---
+- name: Verify argocd app removal
+  ansible.builtin.import_playbook: ../../common/verify/apps.yml
+  vars:
+    molecule_apps_orphaned: ["postgres-operator"]
+
+# Patroni needs the operator's pod cluster role for its leader lock, and a
+# recreated pod its priority class
+- name: Verify postgres after postgres-operator removal
+  hosts: localhost
+  gather_facts: false
+  vars:
+    _kubeconfig: "{{ molecule_local_kubeconfig }}"
+    _namespace: "{{ molecule_namespace | default('molecule') }}"
+    _cluster: molecule-postgres-cluster
+    _selectors: ["application=spilo", "cluster-name={{ _cluster }}"]
+  tasks:
+    - name: Query postgres resources
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ _kubeconfig }}"
+        api_version: "{{ item.api_version }}"
+        kind: "{{ item.kind }}"
+        namespace: "{{ item.namespace }}"
+        name: "{{ item.name }}"
+      loop:
+        - {api_version: acid.zalan.do/v1, kind: postgresql, namespace: "{{ _namespace }}", name: "{{ _cluster }}"}
+        - {api_version: monitoring.coreos.com/v1, kind: PodMonitor, namespace: postgres-operator, name: postgres-clusters}
+      loop_control:
+        label: "{{ item.kind }} {{ item.namespace }}/{{ item.name }}"
+      register: _postgres_query
+
+    - name: Verify postgres resources were kept
+      ansible.builtin.assert:
+        that: _lost | length == 0
+        fail_msg: "Deleted with the postgres-operator application: {{ _lost }}"
+      vars:
+        _lost: "{{ _postgres_query.results | rejectattr('resources') | map(attribute='item') | list }}"
+
+    - name: Query postgres service
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ _kubeconfig }}"
+        kind: Service
+        namespace: "{{ _namespace }}"
+        name: "{{ _cluster }}"
+      register: _service_query
+
+    - name: Query postgres credentials
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ _kubeconfig }}"
+        kind: Secret
+        namespace: "{{ _namespace }}"
+        name: "postgres.{{ _cluster }}.credentials.postgresql.acid.zalan.do"
+      register: _secret_query
+
+    - name: Set postgres login facts
+      ansible.builtin.set_fact:
+        _login:
+          login_db: pagila
+          login_host: "{{ _service_query.resources[0].status.loadBalancer.ingress[0].ip }}"
+          login_port: 5432
+          login_user: postgres
+          login_password: "{{ _secret_query.resources[0].data.password | b64decode }}"
+      no_log: true
+
+    # Past Patroni's leader TTL (30s), a primary that can't renew its leader
+    # lock has demoted itself
+    - name: Wait past the patroni leader ttl
+      ansible.builtin.pause:
+        seconds: 60
+
+    - name: Write to postgres
+      community.postgresql.postgresql_query:
+        login_db: "{{ _login.login_db }}"
+        login_host: "{{ _login.login_host }}"
+        login_port: "{{ _login.login_port }}"
+        login_user: "{{ _login.login_user }}"
+        login_password: "{{ _login.login_password }}"
+        query: "{{ item }}"
+      loop:
+        - CREATE TABLE IF NOT EXISTS molecule_removal (note text)
+        - INSERT INTO molecule_removal VALUES ('after postgres-operator removal')
+
+    - name: Query spilo pods
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ _kubeconfig }}"
+        kind: Pod
+        namespace: "{{ _namespace }}"
+        label_selectors: "{{ _selectors }}"
+      register: _spilo_query
+
+    # The StatefulSet recreates it, and Patroni has to take the leader lock
+    # again
+    - name: Delete spilo pods
+      kubernetes.core.k8s:
+        kubeconfig: "{{ _kubeconfig }}"
+        state: absent
+        kind: Pod
+        namespace: "{{ _namespace }}"
+        name: "{{ item }}"
+        wait: true
+      loop: "{{ _spilo_query.resources | map(attribute='metadata.name') | list }}"
+
+    - name: Wait for spilo pods to be recreated
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ _kubeconfig }}"
+        kind: Pod
+        namespace: "{{ _namespace }}"
+        label_selectors: "{{ _selectors }}"
+      register: _spilo_ready
+      retries: 60
+      delay: 10
+      until: _new_ready | length == _spilo_query.resources | length
+      vars:
+        _old: "{{ _spilo_query.resources | map(attribute='metadata.uid') | list }}"
+        _new_ready: >-
+          {{ _spilo_ready.resources | default([])
+             | rejectattr('metadata.uid', 'in', _old)
+             | community.general.json_query("[?status.conditions[?type=='Ready' && status=='True']]") }}
+
+    - name: Wait for a writable primary after the restart
+      community.postgresql.postgresql_query:
+        login_db: "{{ _login.login_db }}"
+        login_host: "{{ _login.login_host }}"
+        login_port: "{{ _login.login_port }}"
+        login_user: "{{ _login.login_user }}"
+        login_password: "{{ _login.login_password }}"
+        query: SELECT pg_is_in_recovery() AS recovery, (SELECT count(*) FROM molecule_removal) AS rows
+      register: _primary_query
+      retries: 30
+      delay: 10
+      until:
+        - _primary_query is succeeded
+        - not _primary_query.query_result[0].recovery
+        - _primary_query.query_result[0].rows | int == 1

@@ -50,3 +50,7 @@
 
 - name: Include policy tasks
   ansible.builtin.include_tasks: policies.yml
+
+- name: Include argocd app crd tasks
+  ansible.builtin.include_tasks: crds.yml
+  when: rke2_argocd_apps_deploy | bool

@@ -1,0 +1,93 @@
+---
+- name: Verify argocd app removal
+  ansible.builtin.import_playbook: ../../common/verify/apps.yml
+  vars:
+    molecule_apps_orphaned: ["strimzi-kafka-operator"]
+
+- name: Verify kafka after strimzi removal
+  hosts: localhost
+  gather_facts: false
+  vars:
+    _kubeconfig: "{{ molecule_local_kubeconfig }}"
+    _namespace: "{{ molecule_namespace | default('molecule') }}"
+    _cluster: molecule-kafka-cluster
+    _client: kafka-client-after-removal
+    _marker: "after strimzi removal {{ now(utc=true).timestamp() | int }}"
+  tasks:
+    - name: Query kafka resources
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ _kubeconfig }}"
+        api_version: "{{ item.api_version }}"
+        kind: "{{ item.kind }}"
+        namespace: "{{ item.namespace }}"
+        name: "{{ item.name }}"
+      loop:
+        - {api_version: kafka.strimzi.io/v1beta2, kind: Kafka, namespace: "{{ _namespace }}", name: "{{ _cluster }}"}
+        - {api_version: v1, kind: ConfigMap, namespace: strimzi, name: kafka-metrics}
+        - {api_version: monitoring.coreos.com/v1, kind: PodMonitor, namespace: strimzi, name: strimzi-cluster-operator}
+        - {api_version: monitoring.coreos.com/v1, kind: PodMonitor, namespace: strimzi, name: kafka-brokers}
+        - {api_version: monitoring.coreos.com/v1, kind: PodMonitor, namespace: strimzi, name: kafka-exporter}
+      loop_control:
+        label: "{{ item.kind }} {{ item.namespace }}/{{ item.name }}"
+      register: _kafka_query
+
+    - name: Verify kafka resources were kept
+      ansible.builtin.assert:
+        that: _lost | length == 0
+        fail_msg: "Deleted with the strimzi application: {{ _lost }}"
+      vars:
+        _lost: "{{ _kafka_query.results | rejectattr('resources') | map(attribute='item') | list }}"
+
+    - name: Produce and consume a message
+      kubernetes.core.k8s:
+        kubeconfig: "{{ _kubeconfig }}"
+        definition:
+          apiVersion: v1
+          kind: Pod
+          metadata:
+            name: "{{ _client }}"
+            namespace: "{{ _namespace }}"
+          spec:
+            restartPolicy: Never
+            containers:
+              - name: client
+                image: quay.io/strimzi/kafka:0.45.0-kafka-3.9.0
+                command: ["bash", "-c"]
+                args:
+                  - |
+                    bootstrap={{ _cluster }}-kafka-bootstrap:9092
+                    echo "{{ _marker }}" | /opt/kafka/bin/kafka-console-producer.sh \
+                      --bootstrap-server $bootstrap --topic test-topic || exit 1
+                    /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server $bootstrap \
+                      --topic test-topic --from-beginning --timeout-ms 60000 | grep -qxF "{{ _marker }}"
+
+    - name: Wait for the kafka client to finish
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ _kubeconfig }}"
+        kind: Pod
+        namespace: "{{ _namespace }}"
+        name: "{{ _client }}"
+      register: _client_query
+      retries: 30
+      delay: 10
+      until: _client_query.resources[0].status.phase | default('') in ['Succeeded', 'Failed']
+
+    - name: Query kafka client logs
+      kubernetes.core.k8s_log:
+        kubeconfig: "{{ _kubeconfig }}"
+        namespace: "{{ _namespace }}"
+        name: "{{ _client }}"
+      register: _client_log
+
+    - name: Delete kafka client
+      kubernetes.core.k8s:
+        kubeconfig: "{{ _kubeconfig }}"
+        state: absent
+        kind: Pod
+        namespace: "{{ _namespace }}"
+        name: "{{ _client }}"
+
+    - name: Verify kafka still serves
+      ansible.builtin.assert:
+        that: _client_query.resources[0].status.phase == 'Succeeded'
+        fail_msg: "Produced message not consumed: {{ _client_log.log_lines | default([]) }}"
