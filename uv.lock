@@ -829,7 +829,7 @@ wheels = [
 [[package]]
 name = "pokerops-ansible-utils"
 version = "0.0.0"
-source = { git = "https://github.com/pokerops/ansible-utils?rev=master#9d4cf12c2bce4a3d60004eb7b9cc0d4d11138a02" }
+source = { git = "https://github.com/pokerops/ansible-utils?rev=master#95f7df564605424f9a6de0a0f8e317f9b1a9d18e" }
 dependencies = [
     { name = "ansible" },
     { name = "ansible-lint" },
