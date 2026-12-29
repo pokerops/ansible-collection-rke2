@@ -1,0 +1,14 @@
+---
+name: renovate
+permissions:
+  contents: write
+  pull-requests: write
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+jobs:
+  renovate:
+    uses: pokerops/ansible-utils/.github/workflows/renovate.yml@master
+    secrets:
+      RENOVATE_TOKEN: ${{ secrets.RENOVATE_TOKEN }}
