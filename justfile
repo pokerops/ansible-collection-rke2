@@ -19,9 +19,6 @@ build-check: requirements && version-check
 build-fix:
   ${UV} --directory . run rke2 build
 
-update:
-  ${UV} --directory . run rke2 update
-
 # Run the collection's unit tests (tests/unit: filter plugins); extra args go to pytest
 pytest *args:
   ${UV_RUN} pytest {{ args }}

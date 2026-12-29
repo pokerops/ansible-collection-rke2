@@ -3,14 +3,12 @@ collections:
   - name: pokerops.rke2
     source: .
     type: dir
-  - name: nephelaiio.plugins
-  - name: nephelaiio.consul
-  - name: nephelaiio.libvirt
-  - name: amazon.aws
-  - name: ansible.utils
-  - name: ansible.posix
-  - name: community.general
-  - name: ansible.mysql
-  - name: community.postgresql
-  - name: community.docker
-  - name: kubernetes.core
+  - name: https://github.com/nephelaiio/ansible-collection-plugins.git
+    type: git
+    version: 0.1.7
+  - name: https://github.com/nephelaiio/ansible-collection-consul.git
+    type: git
+    version: 0.4.5
+  - name: https://github.com/nephelaiio/ansible-collection-libvirt.git
+    type: git
+    version: 0.6.8

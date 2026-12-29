@@ -1,0 +1,196 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Rules on top of github>pokerops/ansible-utils//renovate/ansible, which the renovate workflow extends: Helm charts, container images and the rke2 release, plus upgrade-path rules for components that cannot take any jump",
+  "enabledManagers": [
+    "ansible-galaxy",
+    "devbox",
+    "pep621",
+    "argocd",
+    "custom.regex"
+  ],
+  "argocd": {
+    "managerFilePatterns": [
+      "/^argocd/.+\\.ya?ml$/",
+      "/^playbooks/templates/.+\\.ya?ml$/"
+    ]
+  },
+  "customManagers": [
+    {
+      "description": "Charts installed by the roles, pinned as a {name, namespace, repo, release} mapping in role defaults or playbook vars",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^roles/[^/]+/defaults/.+\\.ya?ml$/",
+        "/^playbooks/vars/.+\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "\\n[a-z0-9_]+:[ \\t]*\\n(?:[ \\t]+.*\\n)*?[ \\t]+name:[ \\t]*[\"']?(?<depName>[^\"'\\s]+)[\"']?[ \\t]*\\n(?:[ \\t]+.*\\n)*?[ \\t]+repo:[ \\t]*[\"']?(?<registryUrl>https?://[^\"'\\s]+)[\"']?[ \\t]*\\n(?:[ \\t]+.*\\n)*?[ \\t]+release:[ \\t]*[\"']?(?<currentValue>[^\"'\\s{]+)[\"']?"
+      ],
+      "datasourceTemplate": "helm"
+    },
+    {
+      "description": "Pinned repository:tag images: *_image variables in role defaults and playbook vars, and image: keys in Argo CD Helm values and manifest templates. Templated references ({{ rke2_vector_image }}) never match",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^roles/[^/]+/defaults/.+\\.ya?ml$/",
+        "/^playbooks/vars/.+\\.ya?ml$/",
+        "/^argocd/.+\\.ya?ml$/",
+        "/^playbooks/templates/.+\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "(?:image|[a-z0-9_]+_image):[ \\t]*[\"']?(?<depName>[a-z0-9][a-z0-9._/-]*):(?<currentValue>[A-Za-z0-9][A-Za-z0-9._-]*)[\"']?[ \\t]*(?:#.*)?\\n"
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "description": "The rke2 release new clusters install and existing ones upgrade to",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^playbooks/vars/main\\.yml$/"
+      ],
+      "matchStrings": [
+        "rke2_defaults_version:[ \\t]*[\"']?(?<currentValue>v[0-9]+\\.[0-9]+\\.[0-9]+\\+rke2r[0-9]+)[\"']?"
+      ],
+      "depNameTemplate": "rancher/rke2",
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)\\+rke2r(?<build>\\d+)$"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Every component bump: the checks CLAUDE.md asks for before merging",
+      "matchManagers": [
+        "argocd",
+        "custom.regex"
+      ],
+      "prBodyNotes": [
+        "Before merging: probe JSON logging support at the new version and check its events are normalized (CLAUDE.md, \"Logging invariant\"); pin any upstream default the bump changes, since deployed clusters depend on the old behavior."
+      ]
+    },
+    {
+      "description": "Longhorn supports x.y to x.(y+1) only, never a skipped minor and never a downgrade: one PR per minor, merged in order",
+      "matchDepNames": [
+        "longhorn"
+      ],
+      "groupName": "longhorn",
+      "separateMultipleMinor": true,
+      "prBodyNotes": [
+        "Longhorn upgrades one minor version at a time and cannot be downgraded (https://longhorn.io/docs/latest/deploy/upgrade/). With several minor PRs open, merge the lowest first and release it before the next. Volume engines are upgraded after the manager."
+      ]
+    },
+    {
+      "description": "cert-manager upgrades one minor at a time, from the newest patch of the current minor: patches and each minor get PRs of their own",
+      "matchDepNames": [
+        "cert-manager"
+      ],
+      "groupName": "cert-manager",
+      "separateMultipleMinor": true,
+      "separateMinorPatch": true,
+      "prBodyNotes": [
+        "cert-manager upgrades one minor version at a time, from the newest patch of the current minor (https://cert-manager.io/docs/installation/upgrade/). Merge the patch PR before a minor one, minors lowest first, and read each minor's upgrade notes."
+      ]
+    },
+    {
+      "description": "rke2 follows the Kubernetes version skew policy: no skipped minors, and a new default upgrades every downstream cluster on its next run",
+      "matchDepNames": [
+        "rancher/rke2"
+      ],
+      "groupName": "rke2",
+      "separateMultipleMinor": true,
+      "separateMinorPatch": true,
+      "prBodyNotes": [
+        "rke2 cannot skip a Kubernetes minor version (https://docs.rke2.io/upgrades/manual). rke2_defaults_version is what downstream clusters upgrade to on their next run, so a minor bump also requires every cluster to be on the previous minor already. Merge minors lowest first."
+      ]
+    },
+    {
+      "description": "Strimzi takes multi-minor jumps, but each release drops Kafka versions; 1.0 removes the v1beta2 API",
+      "matchDepNames": [
+        "strimzi-kafka-operator"
+      ],
+      "groupName": "strimzi",
+      "prBodyNotes": [
+        "Strimzi rejects a Kafka cluster whose spec.kafka.version the new operator no longer supports: check the supported versions (https://strimzi.io/downloads/) against downstream Kafka resources, and the CHANGELOG for every skipped release. Upgrading from before 0.49 requires KafkaUser ACLs to use `operations` instead of `operation` first."
+      ]
+    },
+    {
+      "description": "Strimzi 1.0 serves only the v1 API: every custom resource and the CRDs must be converted first, with the conversion tool shipped from 0.49",
+      "matchDepNames": [
+        "strimzi-kafka-operator"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "prBodyNotes": [
+        "Strimzi 1.0 removes kafka.strimzi.io/v1beta2. Before merging, run the newest 0.x release and convert every Strimzi custom resource, downstream ones included, and the CRDs to v1 with the v1 API conversion tool (https://strimzi.io/docs/operators/1.0.0/deploying.html#assembly-api-conversion-str). molecule/strimzi still creates v1beta2 resources."
+      ]
+    },
+    {
+      "description": "mariadb-operator: the CRDs chart and the operator chart move together, and no release may be skipped. Both are OCI charts, which the argocd manager names by their full ghcr.io path",
+      "matchDepNames": [
+        "/(^|/)mariadb-operator(-crds)?$/"
+      ],
+      "groupName": "mariadb-operator",
+      "separateMultipleMinor": true,
+      "separateMultipleMajor": true,
+      "prBodyNotes": [
+        "mariadb-operator upgrades progressively through each release, never skipping one, with the CRDs chart (sync-wave -5) at the same version as the operator (sync-wave -4). Read every release's update guide (https://github.com/mariadb-operator/mariadb-operator/releases). Merge the lowest version first."
+      ]
+    },
+    {
+      "description": "The AWS plugin version must match the Velero version the chart ships, so chart and plugin move in one PR, majors included",
+      "matchDepNames": [
+        "velero",
+        "velero/velero-plugin-for-aws"
+      ],
+      "groupName": "velero",
+      "separateMajorMinor": false,
+      "prBodyNotes": [
+        "velero-plugin-for-aws must match the chart's Velero appVersion (plugin 1.N pairs with Velero 1.(N+4); https://github.com/vmware-tanzu/velero-plugin-for-aws#compatibility). Check `helm show chart velero --repo https://vmware-tanzu.github.io/helm-charts --version <new>` and adjust the plugin tag in this PR if renovate picked a different pairing."
+      ]
+    },
+    {
+      "description": "postgres-operator does not pin spilo, so an operator bump changes the default image and rolls every Postgres cluster",
+      "matchDepNames": [
+        "postgres-operator"
+      ],
+      "groupName": "postgres-operator",
+      "prBodyNotes": [
+        "A postgres-operator bump changes the default spilo image, which rolls every Postgres cluster the operator manages, and minor releases have changed configuration defaults (2.0 flipped kubernetes_use_configmaps). Read the release notes for every skipped version (https://github.com/zalando/postgres-operator/releases)."
+      ]
+    },
+    {
+      "description": "Argo CD reconciles everything else: its two charts move together, apart from other components",
+      "matchDepNames": [
+        "argo-cd",
+        "argocd-apps"
+      ],
+      "groupName": "argocd",
+      "prBodyNotes": [
+        "Read the Argo CD upgrade notes for every minor version crossed (https://argo-cd.readthedocs.io/en/stable/operator-manual/upgrading/overview/)."
+      ]
+    }
+  ],
+  "bumpVersions": [
+    {
+      "description": "Same as the preset's: bumpVersions is not merged with it, so this list replaces the preset's own and has to carry it. version-check fails a PR that does not raise galaxy.yml version",
+      "name": "collection release",
+      "filePatterns": [
+        "galaxy.yml"
+      ],
+      "matchStrings": [
+        "(^|\\n)version:[ \\t]*[\"']?(?<version>\\d+\\.\\d+\\.\\d+)[\"']?[ \\t]*(\\r?\\n|$)"
+      ],
+      "bumpType": "patch"
+    },
+    {
+      "description": "build-check fails when the revision Argo CD syncs the collection's apps from does not match galaxy.yml version, so it takes the same patch bump",
+      "name": "argocd apps revision",
+      "filePatterns": [
+        "roles/components/defaults/main/argocd.yml"
+      ],
+      "matchStrings": [
+        "(^|\\n)rke2_argocd_apps_pokerops_revision:[ \\t]*[\"']?(?<version>\\d+\\.\\d+\\.\\d+)[\"']?[ \\t]*(\\r?\\n|$)"
+      ],
+      "bumpType": "patch"
+    }
+  ]
+}
