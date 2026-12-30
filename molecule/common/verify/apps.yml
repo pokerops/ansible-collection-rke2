@@ -1,8 +1,8 @@
 ---
 # After ../side_effect/apps.yml and the deploy that excludes the apps it
-# saved: everything they deployed is gone but the CRDs of the apps in
-# molecule_apps_crds_kept and all of molecule_apps_orphaned, the saved pods
-# kept running, and the other apps are unaffected
+# saved: everything they deployed is gone but their CRDs (Argo CD never
+# deletes a CRD with its application) and all of molecule_apps_orphaned, the
+# saved pods kept running, and the other apps are unaffected
 - name: Verify argocd app removal
   hosts: localhost
   gather_facts: false
@@ -45,8 +45,7 @@
       vars:
         _results: "{{ _resource_query.results }}"
         _kept: >-
-          {{ _results | selectattr('item.kind', 'equalto', 'CustomResourceDefinition')
-             | selectattr('item.app', 'in', molecule_apps_crds_kept | default([])) | list
+          {{ _results | selectattr('item.kind', 'equalto', 'CustomResourceDefinition') | list
              + _results | selectattr('item.app', 'in', molecule_apps_orphaned | default([])) | list }}
         _dropped: "{{ _results | difference(_kept) }}"
         _left: "{{ _dropped | selectattr('resources') | map(attribute='item') | list }}"

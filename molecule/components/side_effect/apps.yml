@@ -1,8 +1,8 @@
 ---
-# Argo CD app removal: keel has no CRDs, trivy-operator and
-# seaweedfs-operator take theirs with them, sealed-secrets keeps its CRD and
-# strimzi-kafka-operator keeps everything, along with the custom resources
-# created here. verify/apps.yml checks what's left.
+# Argo CD app removal: keel has no CRDs, trivy-operator, seaweedfs-operator
+# and sealed-secrets keep theirs and strimzi-kafka-operator keeps everything,
+# along with the custom resources created here. verify/apps.yml checks what's
+# left.
 - name: Create custom resources of removed apps
   hosts: localhost
   gather_facts: false

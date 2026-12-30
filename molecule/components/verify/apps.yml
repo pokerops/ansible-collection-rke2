@@ -2,7 +2,6 @@
 - name: Verify argocd app removal
   ansible.builtin.import_playbook: ../../common/verify/apps.yml
   vars:
-    molecule_apps_crds_kept: ["sealed-secrets"]
     molecule_apps_orphaned: ["strimzi-kafka-operator"]
 
 - name: Verify custom resources of removed apps

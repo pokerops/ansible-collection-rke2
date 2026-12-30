@@ -316,20 +316,21 @@ deletes every resource of its kind.
 Excluding an app from the globs on a cluster that runs it deletes its Argo
 CD application. What goes with it depends on the app:
 
-| App                                                                         | Deleted                                         | Left in place                                                      |
-| --------------------------------------------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------ |
-| keel, reflector, kube-state-metrics                                         | everything the app deployed                     | what it created itself, such as the copies reflector made          |
-| alloy-operator, prometheus-crds, trivy-operator, velero, seaweedfs-operator | everything the app deployed, its CRDs included  | nothing of its kinds: deleting a CRD deletes every resource of it  |
-| sealed-secrets                                                              | the controller                                  | its CRD, every SealedSecret and the Secrets unsealed from them     |
-| postgres-operator, strimzi                                                  | only the application                            | the operator and everything else, no longer managed by Argo CD     |
+| App                                                                                         | Deleted                     | Left in place                                                  |
+| ------------------------------------------------------------------------------------------- | --------------------------- | -------------------------------------------------------------- |
+| keel, reflector, kube-state-metrics                                                         | everything the app deployed | what it created itself, such as the copies reflector made      |
+| alloy-operator, prometheus-crds, trivy-operator, velero, seaweedfs-operator, sealed-secrets | everything the app deployed | its CRDs, and the custom resources it didn't deploy itself     |
+| postgres-operator, strimzi                                                                  | only the application        | the operator and everything else, no longer managed by Argo CD |
 
+- Argo CD never deletes a CRD with its application, so the custom resources
+  of those kinds stay too, unmanaged with their operator gone: every
+  SealedSecret and the Secrets unsealed from them, Velero's Backup objects,
+  SeaweedFS clusters, trivy's reports. Delete the CRDs by hand to remove
+  them, which deletes every resource of their kinds.
 - Namespaces Argo CD created for an app stay.
-- Deleting the Prometheus CRDs deletes every ServiceMonitor, PodMonitor and
-  PrometheusRule, other apps' included; the collection turns its monitors
-  off on the same run (see [Local metrics](#local-metrics)).
-- Velero's Backup objects go, the backups in object storage don't:
-  reinstalled against the same bucket, Velero finds them again.
-- SeaweedFS clusters go with their CRDs; their volume claims stay.
+- Excluding prometheus-crds leaves the Prometheus CRDs and every
+  ServiceMonitor, PodMonitor and PrometheusRule in place; the collection
+  turns its monitors off on the same run (see [Local metrics](#local-metrics)).
 - PostgreSQL and Kafka clusters need their operator's cluster roles (and
   PostgreSQL pods its priority class), so those operators keep running.
   Uninstall one by deleting its resources by hand. The collection's Kafka

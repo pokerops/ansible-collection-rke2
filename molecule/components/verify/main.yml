@@ -72,15 +72,12 @@
              | selectattr('value', 'search', '"serviceMonitor": \{[^{}]*"enabled": true')
              | map(attribute='key') | list }}
 
-# Removing an app deletes what it deployed but the CRDs of the apps in
-# _kept_crd_apps (roles/components/tasks/crds.yml), and nothing of the apps in
-# _orphaned_apps; the cluster verification above already fails if the
-# annotation puts any of them out of sync
+# Removing an app deletes what it deployed but its CRDs, and nothing of the
+# apps in _orphaned_apps
 - name: Verify argocd app removal settings
   hosts: localhost
   gather_facts: false
   vars:
-    _kept_crd_apps: ["sealed-secrets"]
     _orphaned_apps: ["postgres-operator", "strimzi-kafka-operator"]
     _finalizer: resources-finalizer.argocd.argoproj.io
   tasks:
@@ -91,34 +88,6 @@
         namespace: argocd
         kubeconfig: "{{ molecule_local_kubeconfig }}"
       register: _argocd_app_query
-
-    - name: Query crds
-      kubernetes.core.k8s_info:
-        kind: CustomResourceDefinition
-        kubeconfig: "{{ molecule_local_kubeconfig }}"
-      register: _crd_query
-
-    - name: Verify kept crds are annotated
-      ansible.builtin.assert:
-        that:
-          - _app | length == 1
-          - _finalizer in (_app[0].metadata.finalizers | default([]))
-          - _app_crds | length > 0
-          - _unmarked | length == 0
-        fail_msg: >-
-          {{ item }}: expected the application with the resources finalizer and
-          its CRDs marked Delete=false, unmarked: {{ _unmarked }}
-      loop: "{{ _kept_crd_apps }}"
-      vars:
-        _app: "{{ _argocd_app_query.resources | selectattr('metadata.name', 'equalto', item) | list }}"
-        _app_crds: >-
-          {{ (_app[0].status.resources | default([]) if _app else [])
-             | selectattr('kind', 'equalto', 'CustomResourceDefinition')
-             | map(attribute='name') | list }}
-        _query_marked: >-
-          [?metadata.annotations."argocd.argoproj.io/sync-options"=='Delete=false'].metadata.name
-        _marked: "{{ _crd_query.resources | community.general.json_query(_query_marked) }}"
-        _unmarked: "{{ _app_crds | difference(_marked) }}"
 
     - name: Verify orphaned apps have no finalizer
       ansible.builtin.assert:
