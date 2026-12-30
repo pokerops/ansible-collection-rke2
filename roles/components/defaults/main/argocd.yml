@@ -65,11 +65,12 @@ rke2_argocd_apps_chart:
   namespace: "argocd"
   repo: "https://argoproj.github.io/argo-helm"
   release: "2.0.10"
-rke2_argocd_apps_pokerops_revision: 0.12.15
+rke2_argocd_apps_pokerops_revision: 0.12.16
 rke2_argocd_apps_values_extra: {}
 rke2_argocd_apps_directory_include: "{*.yml,*.yaml}"
 rke2_argocd_apps_directory_exclude: ""
 # Apps whose CRDs stay when the app is removed (tasks/crds.yml)
+_rke2_argocd_apps_crds_keep:
   - sealed-secrets
 
 _rke2_argocd_apps_values_cluster:
