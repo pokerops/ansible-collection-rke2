@@ -89,7 +89,8 @@
       register: _spilo_query
 
     # The StatefulSet recreates it, and Patroni has to take the leader lock
-    # again
+    # again. No wait: the replacement takes the same name, so waiting for the
+    # name to go away can time out; the next task waits for new pods instead
     - name: Delete spilo pods
       kubernetes.core.k8s:
         kubeconfig: "{{ _kubeconfig }}"
@@ -97,7 +98,6 @@
         kind: Pod
         namespace: "{{ _namespace }}"
         name: "{{ item }}"
-        wait: true
       loop: "{{ _spilo_query.resources | map(attribute='metadata.name') | list }}"
 
     - name: Wait for spilo pods to be recreated
