@@ -1,0 +1,15 @@
+---
+# Removes postgres-operator under the PostgreSQL cluster verify/main.yml left
+# running; the operator stays, so verify/apps.yml checks nothing changed
+- name: Save argocd app resources
+  ansible.builtin.import_playbook: ../../common/side_effect/apps.yml
+  vars:
+    molecule_apps_removed: ["postgres-operator"]
+    molecule_apps_pods:
+      - namespace: "{{ molecule_namespace | default('molecule') }}"
+        selectors: ["application=spilo", "cluster-name=molecule-postgres-cluster"]
+
+- name: Remove postgres-operator
+  ansible.builtin.import_playbook: ../../common/deploy.yml
+  vars:
+    rke2_argocd_apps_directory_exclude: "postgres-operator.yml"

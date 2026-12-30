@@ -71,3 +71,30 @@
              | rejectattr('key', 'equalto', 'velero')
              | selectattr('value', 'search', '"serviceMonitor": \{[^{}]*"enabled": true')
              | map(attribute='key') | list }}
+
+# Removing an app deletes what it deployed but its CRDs, and nothing of the
+# apps in _orphaned_apps
+- name: Verify argocd app removal settings
+  hosts: localhost
+  gather_facts: false
+  vars:
+    _orphaned_apps: ["postgres-operator", "strimzi-kafka-operator"]
+    _finalizer: resources-finalizer.argocd.argoproj.io
+  tasks:
+    - name: Query argocd applications
+      kubernetes.core.k8s_info:
+        api_version: argoproj.io/v1alpha1
+        kind: Application
+        namespace: argocd
+        kubeconfig: "{{ molecule_local_kubeconfig }}"
+      register: _argocd_app_query
+
+    - name: Verify orphaned apps have no finalizer
+      ansible.builtin.assert:
+        that:
+          - _app | length == 1
+          - _finalizer not in (_app[0].metadata.finalizers | default([]))
+        fail_msg: "{{ item }}: expected the application without the resources finalizer"
+      loop: "{{ _orphaned_apps }}"
+      vars:
+        _app: "{{ _argocd_app_query.resources | selectattr('metadata.name', 'equalto', item) | list }}"

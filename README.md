@@ -86,7 +86,7 @@ Cluster wide parameters
 | rke2_argocd_applicationset_replicas       |                                    2 | int    | ArgoCD applicationset replicas, override for default ArgoCD chart values                                         | no       |
 | rke2_argocd_apps_pokerops_revision        |                                 HEAD | string | PokerOps ArgoCD revision, used to deploy base cluster assets                                                     | no       |
 | rke2_argocd_apps_directory_include        |                     "{_.yml,_.yaml}" | string | Glob of the `argocd/applications` and `argocd/monitoring` files deployed                                         | no       |
-| rke2_argocd_apps_directory_exclude        |                                   "" | string | Glob of the files skipped from those directories, see [Local metrics](#local-metrics)                            | no       |
+| rke2_argocd_apps_directory_exclude        |                                   "" | string | Glob of the files skipped from those directories, see [Argo CD app removal](#argo-cd-app-removal)                | no       |
 | rke2_longhorn_hostname                    |   "longhorn.{{ rke2_cluster_name }}" | string | Longhorn UI hostname                                                                                             | no       |
 | rke2_longhorn_replica_count               |                                    3 | int    | Default Longhorn volume replica count; needs at least this many hosts with scheduling allowed                    | no       |
 | rke2_longhorn_allow_scheduling            |                                 true | bool   | Per-host: false keeps Longhorn replicas off this host; checked against rke2_longhorn_replica_count               | no       |
@@ -288,7 +288,8 @@ monitoring resources too, e.g. to deploy everything but Strimzi:
 rke2_argocd_apps_directory_exclude: "strimzi.yml"
 ```
 
-Excluding an app on a cluster that already runs it makes Argo CD prune it.
+Excluding an app on a cluster that already runs it removes it, see
+[Argo CD app removal](#argo-cd-app-removal).
 
 ## Ingress controller removal
 
@@ -309,6 +310,37 @@ anything is deleted, so move them first (`rke2_argocd_ingress_class` and
 `rke2_longhorn_ingress_class` among them). Traefik's CRDs stay, as with
 `helm uninstall`: both Traefik controllers use them, and deleting a CRD
 deletes every resource of its kind.
+
+## Argo CD app removal
+
+Excluding an app from the globs on a cluster that runs it deletes its Argo
+CD application. What goes with it depends on the app:
+
+| App                                                                                         | Deleted                     | Left in place                                                  |
+| ------------------------------------------------------------------------------------------- | --------------------------- | -------------------------------------------------------------- |
+| keel, reflector, kube-state-metrics                                                         | everything the app deployed | what it created itself, such as the copies reflector made      |
+| alloy-operator, prometheus-crds, trivy-operator, velero, seaweedfs-operator, sealed-secrets | everything the app deployed | its CRDs, and the custom resources it didn't deploy itself     |
+| postgres-operator, strimzi                                                                  | only the application        | the operator and everything else, no longer managed by Argo CD |
+
+- Argo CD never deletes a CRD with its application, so the custom resources
+  of those kinds stay too, unmanaged with their operator gone: every
+  SealedSecret and the Secrets unsealed from them, Velero's Backup objects,
+  SeaweedFS clusters, trivy's reports. Delete the CRDs by hand to remove
+  them, which deletes every resource of their kinds.
+- Namespaces Argo CD created for an app stay.
+- Excluding prometheus-crds leaves the Prometheus CRDs and every
+  ServiceMonitor, PodMonitor and PrometheusRule in place; the collection
+  turns its monitors off on the same run (see [Local metrics](#local-metrics)).
+- PostgreSQL and Kafka clusters need their operator's cluster roles (and
+  PostgreSQL pods its priority class), so those operators keep running.
+  Uninstall one by deleting its resources by hand. The collection's Kafka
+  metrics ConfigMap and PodMonitors stay too.
+- Including an app again takes over whatever it left behind.
+
+Applications get this behaviour from the collection version that adds it,
+when Argo CD syncs them while they're still included. Upgrade first and
+exclude apps in a later run: an app excluded in the upgrade run itself is
+left running, unmanaged.
 
 ## Store volumes
 

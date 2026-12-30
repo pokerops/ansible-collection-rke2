@@ -1,0 +1,98 @@
+---
+# After ../side_effect/apps.yml and the deploy that excludes the apps it
+# saved: everything they deployed is gone but their CRDs (Argo CD never
+# deletes a CRD with its application) and all of molecule_apps_orphaned, the
+# saved pods kept running, and the other apps are unaffected
+- name: Verify argocd app removal
+  hosts: localhost
+  gather_facts: false
+  vars:
+    _kubeconfig: "{{ molecule_local_kubeconfig }}"
+    _state: "{{ lookup('ansible.builtin.file', molecule_apps_state) | from_json }}"
+    _removed: "{{ _state.resources | map(attribute='app') | unique | list }}"
+  tasks:
+    # The parent prunes them at once, their finalizer holds them until
+    # everything they deployed is deleted
+    - name: Wait for removed applications to be deleted
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ _kubeconfig }}"
+        api_version: argoproj.io/v1alpha1
+        kind: Application
+        namespace: argocd
+      register: _app_query
+      retries: 60
+      delay: 10
+      until: _app_query.resources | map(attribute='metadata.name') | intersect(_removed) | length == 0
+
+    - name: Query removed application resources
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ _kubeconfig }}"
+        api_version: "{{ item.api_version }}"
+        kind: "{{ item.kind }}"
+        namespace: "{{ item.namespace | default(omit, true) }}"
+        name: "{{ item.name }}"
+      loop: "{{ _state.resources }}"
+      loop_control:
+        label: "{{ item.app }}: {{ item.kind }} {{ item.namespace | default('', true) }}/{{ item.name }}"
+      register: _resource_query
+
+    - name: Verify removed application resources
+      ansible.builtin.assert:
+        that:
+          - _left | length == 0
+          - _lost | length == 0
+        fail_msg: "Left behind: {{ _left }}; deleted but expected kept: {{ _lost }}"
+      vars:
+        _results: "{{ _resource_query.results }}"
+        _kept: >-
+          {{ _results | selectattr('item.kind', 'equalto', 'CustomResourceDefinition') | list
+             + _results | selectattr('item.app', 'in', molecule_apps_orphaned | default([])) | list }}
+        _dropped: "{{ _results | difference(_kept) }}"
+        _left: "{{ _dropped | selectattr('resources') | map(attribute='item') | list }}"
+        _lost: "{{ _kept | rejectattr('resources') | map(attribute='item') | list }}"
+
+    - name: Query saved pods
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ _kubeconfig }}"
+        kind: Pod
+        namespace: "{{ item.namespace }}"
+        name: "{{ item.name }}"
+      loop: "{{ _state.pods }}"
+      loop_control:
+        label: "{{ item.namespace }}/{{ item.name }}"
+      register: _pod_query
+
+    - name: Verify saved pods kept running
+      ansible.builtin.assert:
+        that:
+          - _pod | length == 1
+          - _pod[0].metadata.uid == item.item.uid
+          - _ready | length == 1
+          - _restarts | int == item.item.restarts | int
+        fail_msg: >-
+          {{ item.item.namespace }}/{{ item.item.name }} was replaced, restarted or isn't ready:
+          {{ _pod | map(attribute='status') | list }}
+      loop: "{{ _pod_query.results }}"
+      loop_control:
+        label: "{{ item.item.namespace }}/{{ item.item.name }}"
+      vars:
+        _pod: "{{ item.resources }}"
+        _ready: >-
+          {{ (_pod[0].status.conditions | default([]) if _pod else [])
+             | selectattr('type', 'equalto', 'Ready') | selectattr('status', 'equalto', 'True') }}
+        _restarts: "{{ (_pod[0].status.containerStatuses | default([]) if _pod else []) | map(attribute='restartCount') | sum }}"
+
+    - name: Wait for the other applications to be synced and healthy
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ _kubeconfig }}"
+        api_version: argoproj.io/v1alpha1
+        kind: Application
+        namespace: argocd
+      register: _app_query
+      retries: 30
+      delay: 10
+      until: _unhealthy | length == 0
+      vars:
+        _unhealthy: >-
+          {{ _app_query.resources | default([])
+             | community.general.json_query("[?status.sync.status!='Synced' || status.health.status!='Healthy'].metadata.name") }}

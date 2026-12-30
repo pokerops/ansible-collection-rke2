@@ -35,3 +35,5 @@ rke2_argocd_reposerver_replicas: 1
 rke2_argocd_applicationset_replicas: 1
 
 rke2_logging_volume_size: 5Gi
+# What molecule/common/side_effect/apps.yml saves for verify/apps.yml
+molecule_apps_state: "{{ lookup('ansible.builtin.env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/apps.json"

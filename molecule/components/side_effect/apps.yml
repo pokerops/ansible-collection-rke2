@@ -1,0 +1,63 @@
+---
+# Argo CD app removal: keel has no CRDs, trivy-operator, seaweedfs-operator
+# and sealed-secrets keep theirs and strimzi-kafka-operator keeps everything,
+# along with the custom resources created here. verify/apps.yml checks what's
+# left.
+- name: Create custom resources of removed apps
+  hosts: localhost
+  gather_facts: false
+  vars:
+    _kubeconfig: "{{ molecule_local_kubeconfig }}"
+    _namespace: molecule-apps
+  tasks:
+    - name: Create test namespace
+      kubernetes.core.k8s:
+        kubeconfig: "{{ _kubeconfig }}"
+        definition:
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: "{{ _namespace }}"
+
+    - name: Create custom resources
+      kubernetes.core.k8s:
+        kubeconfig: "{{ _kubeconfig }}"
+        definition: "{{ item }}"
+      loop:
+        # No Kafka cluster matches it, so nothing acts on it
+        - apiVersion: kafka.strimzi.io/v1beta2
+          kind: KafkaTopic
+          metadata:
+            name: molecule
+            namespace: "{{ _namespace }}"
+            labels:
+              strimzi.io/cluster: molecule
+          spec:
+            partitions: 1
+            replicas: 1
+        # Not sealed with the controller's key, so it only fails to unseal
+        - apiVersion: bitnami.com/v1alpha1
+          kind: SealedSecret
+          metadata:
+            name: molecule
+            namespace: "{{ _namespace }}"
+          spec:
+            encryptedData:
+              key: AgBmolecule
+      loop_control:
+        label: "{{ item.kind }}"
+
+- name: Save argocd app resources
+  ansible.builtin.import_playbook: ../../common/side_effect/apps.yml
+  vars:
+    molecule_apps_removed:
+      - keel
+      - trivy-operator
+      - seaweedfs-operator
+      - strimzi-kafka-operator
+      - sealed-secrets
+
+- name: Remove argocd apps
+  ansible.builtin.import_playbook: ../../common/deploy.yml
+  vars:
+    rke2_argocd_apps_directory_exclude: "{prometheus-crds,keel,trivy-operator,seaweedfs-operator,strimzi,sealedsecrets}.yml"

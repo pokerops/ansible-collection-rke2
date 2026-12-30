@@ -1,0 +1,66 @@
+---
+# Saves what the argocd apps in molecule_apps_removed deploy, and the pods
+# matching molecule_apps_pods, before the scenario's side effect excludes
+# those apps; ../verify/apps.yml checks them against it
+- name: Save argocd app resources
+  hosts: localhost
+  gather_facts: false
+  vars:
+    _kubeconfig: "{{ molecule_local_kubeconfig }}"
+  tasks:
+    - name: Query argocd applications
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ _kubeconfig }}"
+        api_version: argoproj.io/v1alpha1
+        kind: Application
+        namespace: argocd
+      register: _app_query
+
+    - name: Query workload pods
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ _kubeconfig }}"
+        kind: Pod
+        namespace: "{{ item.namespace }}"
+        label_selectors: "{{ item.selectors }}"
+      loop: "{{ molecule_apps_pods | default([]) }}"
+      loop_control:
+        label: "{{ item.namespace }}/{{ item.selectors | join(',') }}"
+      register: _pod_query
+
+    - name: Verify removed apps and workload pods exist
+      ansible.builtin.assert:
+        that:
+          - _missing | length == 0
+          - _no_pods | length == 0
+        fail_msg: "Applications not found: {{ _missing }}; selectors matching no pods: {{ _no_pods }}"
+      vars:
+        _missing: "{{ molecule_apps_removed | difference(_app_query.resources | map(attribute='metadata.name')) }}"
+        _no_pods: "{{ _pod_query.results | rejectattr('resources') | map(attribute='item.selectors') | list }}"
+
+    - name: Save argocd app resources
+      ansible.builtin.copy:
+        dest: "{{ molecule_apps_state }}"
+        content: "{{ {'resources': _resources, 'pods': _pods} | to_nice_json }}"
+        mode: "0644"
+      vars:
+        _apps: "{{ _app_query.resources | selectattr('metadata.name', 'in', molecule_apps_removed) }}"
+        _resources: >-
+          {%- set out = [] -%}
+          {%- for app in _apps -%}
+          {%- for res in app.status.resources | default([]) if app.status is defined -%}
+          {%- set _ = out.append({'app': app.metadata.name,
+                                  'api_version': [res.group | default(''), res.version] | select | join('/'),
+                                  'kind': res.kind, 'namespace': res.namespace | default(''),
+                                  'name': res.name}) -%}
+          {%- endfor -%}
+          {%- endfor -%}
+          {{ out }}
+        _pods: >-
+          {%- set out = [] -%}
+          {%- for pod in _pod_query.results | map(attribute='resources') | flatten -%}
+          {%- set _ = out.append({'namespace': pod.metadata.namespace, 'name': pod.metadata.name,
+                                  'uid': pod.metadata.uid,
+                                  'restarts': pod.status.containerStatuses | default([])
+                                              | map(attribute='restartCount') | sum}) -%}
+          {%- endfor -%}
+          {{ out }}

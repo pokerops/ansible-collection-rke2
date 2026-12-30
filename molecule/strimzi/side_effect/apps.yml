@@ -1,0 +1,17 @@
+---
+# Removes strimzi-kafka-operator under the Kafka cluster verify/main.yml left
+# running; the operator stays, so verify/apps.yml checks nothing changed
+- name: Save argocd app resources
+  ansible.builtin.import_playbook: ../../common/side_effect/apps.yml
+  vars:
+    molecule_apps_removed: ["strimzi-kafka-operator"]
+    molecule_apps_pods:
+      - namespace: "{{ molecule_namespace | default('molecule') }}"
+        selectors: ["strimzi.io/cluster=molecule-kafka-cluster", "strimzi.io/broker-role=true"]
+      - namespace: "{{ molecule_namespace | default('molecule') }}"
+        selectors: ["strimzi.io/cluster=molecule-kafka-cluster", "strimzi.io/controller-role=true"]
+
+- name: Remove strimzi
+  ansible.builtin.import_playbook: ../../common/deploy.yml
+  vars:
+    rke2_argocd_apps_directory_exclude: "strimzi.yml"

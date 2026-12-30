@@ -71,5 +71,10 @@ scenario:
     - converge
     - side_effect
     - verify
+    - side_effect side_effect/apps.yml
+    - verify verify/apps.yml
+    # Reinstalls the removed apps over the CRDs they kept
+    - side_effect
+    - verify
     - side_effect side_effect/ingress.yml
     - verify verify/ingress.yml
