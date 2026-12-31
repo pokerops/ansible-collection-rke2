@@ -1,6 +1,6 @@
 set allow-duplicate-variables := true
 
-import '.devbox/virtenv/pokerops.ansible-utils.molecule/justfile'
+import? '.devbox/virtenv/pokerops.ansible-utils.molecule/justfile'
 
 MOLECULE_REVISION_DEFAULT := `command git rev-parse --abbrev-ref HEAD`
 MOLECULE_SCENARIO_DEFAULT := 'components'

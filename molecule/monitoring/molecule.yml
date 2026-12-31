@@ -1,13 +1,9 @@
 ---
-# Galaxy-free: prerun would install requirements.yml itself, resolving "*"
-# dependencies through Galaxy, and no-deps installs exactly the git pins listed
-prerun: false
 dependency:
   name: galaxy
   options:
     role-file: requirements.yml
     requirements-file: requirements.yml
-    no-deps: true
 driver:
   name: default
 platforms:
