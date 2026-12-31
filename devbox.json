@@ -3,7 +3,7 @@
   "include": ["github:pokerops/ansible-utils?dir=devbox/molecule"],
   "env": {
     "CLAUDE_CONFIG_DIR": "$DEVBOX_PROJECT_ROOT/.claude",
-    "ANSIBLE_GALAXY_DISABLE": "true"
+    "ANSIBLE_GALAXY_DISABLE": "${ANSIBLE_GALAXY_DISABLE:-true}"
   },
   "packages": [
     "libvirt@latest",
