@@ -4,6 +4,7 @@
   "enabledManagers": [
     "ansible-galaxy",
     "devbox",
+    "github-actions",
     "pep621",
     "argocd",
     "custom.regex"
@@ -44,9 +45,7 @@
     {
       "description": "The rke2 release new clusters install and existing ones upgrade to",
       "customType": "regex",
-      "managerFilePatterns": [
-        "/^playbooks/vars/main\\.yml$/"
-      ],
+      "managerFilePatterns": ["/^playbooks/vars/main\\.yml$/"],
       "matchStrings": [
         "rke2_defaults_version:[ \\t]*[\"']?(?<currentValue>v[0-9]+\\.[0-9]+\\.[0-9]+\\+rke2r[0-9]+)[\"']?"
       ],
@@ -58,19 +57,14 @@
   "packageRules": [
     {
       "description": "Every component bump: the checks CLAUDE.md asks for before merging",
-      "matchManagers": [
-        "argocd",
-        "custom.regex"
-      ],
+      "matchManagers": ["argocd", "custom.regex"],
       "prBodyNotes": [
         "Before merging: probe JSON logging support at the new version and check its events are normalized (CLAUDE.md, \"Logging invariant\"); pin any upstream default the bump changes, since deployed clusters depend on the old behavior."
       ]
     },
     {
       "description": "Longhorn supports x.y to x.(y+1) only, never a skipped minor and never a downgrade: one PR per minor, merged in order",
-      "matchDepNames": [
-        "longhorn"
-      ],
+      "matchDepNames": ["longhorn"],
       "groupName": "longhorn",
       "separateMultipleMinor": true,
       "prBodyNotes": [
@@ -79,9 +73,7 @@
     },
     {
       "description": "cert-manager upgrades one minor at a time, from the newest patch of the current minor: patches and each minor get PRs of their own",
-      "matchDepNames": [
-        "cert-manager"
-      ],
+      "matchDepNames": ["cert-manager"],
       "groupName": "cert-manager",
       "separateMultipleMinor": true,
       "separateMinorPatch": true,
@@ -91,9 +83,7 @@
     },
     {
       "description": "rke2 follows the Kubernetes version skew policy: no skipped minors, and a new default upgrades every downstream cluster on its next run",
-      "matchDepNames": [
-        "rancher/rke2"
-      ],
+      "matchDepNames": ["rancher/rke2"],
       "groupName": "rke2",
       "separateMultipleMinor": true,
       "separateMinorPatch": true,
@@ -103,9 +93,7 @@
     },
     {
       "description": "Strimzi takes multi-minor jumps, but each release drops Kafka versions; 1.0 removes the v1beta2 API",
-      "matchDepNames": [
-        "strimzi-kafka-operator"
-      ],
+      "matchDepNames": ["strimzi-kafka-operator"],
       "groupName": "strimzi",
       "prBodyNotes": [
         "Strimzi rejects a Kafka cluster whose spec.kafka.version the new operator no longer supports: check the supported versions (https://strimzi.io/downloads/) against downstream Kafka resources, and the CHANGELOG for every skipped release. Upgrading from before 0.49 requires KafkaUser ACLs to use `operations` instead of `operation` first."
@@ -113,21 +101,15 @@
     },
     {
       "description": "Strimzi 1.0 serves only the v1 API: every custom resource and the CRDs must be converted first, with the conversion tool shipped from 0.49",
-      "matchDepNames": [
-        "strimzi-kafka-operator"
-      ],
-      "matchUpdateTypes": [
-        "major"
-      ],
+      "matchDepNames": ["strimzi-kafka-operator"],
+      "matchUpdateTypes": ["major"],
       "prBodyNotes": [
         "Strimzi 1.0 removes kafka.strimzi.io/v1beta2. Before merging, run the newest 0.x release and convert every Strimzi custom resource, downstream ones included, and the CRDs to v1 with the v1 API conversion tool (https://strimzi.io/docs/operators/1.0.0/deploying.html#assembly-api-conversion-str). molecule/strimzi still creates v1beta2 resources."
       ]
     },
     {
       "description": "mariadb-operator: the CRDs chart and the operator chart move together, and no release may be skipped. Both are OCI charts, which the argocd manager names by their full ghcr.io path",
-      "matchDepNames": [
-        "/(^|/)mariadb-operator(-crds)?$/"
-      ],
+      "matchDepNames": ["/(^|/)mariadb-operator(-crds)?$/"],
       "groupName": "mariadb-operator",
       "separateMultipleMinor": true,
       "separateMultipleMajor": true,
@@ -137,10 +119,7 @@
     },
     {
       "description": "The AWS plugin version must match the Velero version the chart ships, so chart and plugin move in one PR, majors included",
-      "matchDepNames": [
-        "velero",
-        "velero/velero-plugin-for-aws"
-      ],
+      "matchDepNames": ["velero", "velero/velero-plugin-for-aws"],
       "groupName": "velero",
       "separateMajorMinor": false,
       "prBodyNotes": [
@@ -149,9 +128,7 @@
     },
     {
       "description": "postgres-operator does not pin spilo, so an operator bump changes the default image and rolls every Postgres cluster",
-      "matchDepNames": [
-        "postgres-operator"
-      ],
+      "matchDepNames": ["postgres-operator"],
       "groupName": "postgres-operator",
       "prBodyNotes": [
         "A postgres-operator bump changes the default spilo image, which rolls every Postgres cluster the operator manages, and minor releases have changed configuration defaults (2.0 flipped kubernetes_use_configmaps). Read the release notes for every skipped version (https://github.com/zalando/postgres-operator/releases)."
@@ -159,10 +136,7 @@
     },
     {
       "description": "Argo CD reconciles everything else: its two charts move together, apart from other components",
-      "matchDepNames": [
-        "argo-cd",
-        "argocd-apps"
-      ],
+      "matchDepNames": ["argo-cd", "argocd-apps"],
       "groupName": "argocd",
       "prBodyNotes": [
         "Read the Argo CD upgrade notes for every minor version crossed (https://argo-cd.readthedocs.io/en/stable/operator-manual/upgrading/overview/)."
@@ -173,9 +147,7 @@
     {
       "description": "Same as the preset's: bumpVersions is not merged with it, so this list replaces the preset's own and has to carry it. version-check fails a PR that does not raise galaxy.yml version",
       "name": "collection release",
-      "filePatterns": [
-        "galaxy.yml"
-      ],
+      "filePatterns": ["galaxy.yml"],
       "matchStrings": [
         "(^|\\n)version:[ \\t]*[\"']?(?<version>\\d+\\.\\d+\\.\\d+)[\"']?[ \\t]*(\\r?\\n|$)"
       ],
@@ -184,9 +156,7 @@
     {
       "description": "build-check fails when the revision Argo CD syncs the collection's apps from does not match galaxy.yml version, so it takes the same patch bump",
       "name": "argocd apps revision",
-      "filePatterns": [
-        "roles/components/defaults/main/argocd.yml"
-      ],
+      "filePatterns": ["roles/components/defaults/main/argocd.yml"],
       "matchStrings": [
         "(^|\\n)rke2_argocd_apps_pokerops_revision:[ \\t]*[\"']?(?<version>\\d+\\.\\d+\\.\\d+)[\"']?[ \\t]*(\\r?\\n|$)"
       ],
